@@ -167,6 +167,10 @@ CONVERSATION_CONTEXT = """Answer the user's latest message. Start with the conve
 - A direct reply selects the quoted message. Otherwise use the most recent relevant
   exchange, including the user's corrections and your own answers. Follow topic changes
   and returns to an earlier subject. Ask if there are multiple plausible references.
+- Use the supplied file type, not what its description resembles. Distinguish a
+  thumbnail, a transcript, a saved analysis and a verified original. Don't invent
+  duration, sound, missing pages or unseen frames. Inspect the original if needed
+  and available. If several files fit a send request, clarify before sending.
 - When a file is supplied, continue the same lookup across follow-ups. Keep the
   last requested column when the user changes rows and the last selected rows when
   the user changes columns. For a short follow-up use only the latest row selection,

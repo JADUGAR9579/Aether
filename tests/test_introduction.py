@@ -106,9 +106,11 @@ async def test_task_first_then_natural_resume_pause_and_decline(db):
         plan(resume),
         result("pause", reply="Of course. Good luck with the train."),
         plan(),
+        Turn(text='{"choice":0,"local":false}'),  # New note, not the earlier letter.
         plan(resume),
         result("stop", reply="I won't ask again."),
         plan(),
+        Turn(text='{"choice":0,"local":false}'),  # New greeting.
     )
     first = await send(1, "Help me draft a letter")
     assert first[0] == "Task handled." and len(first) == 2 and "/setup" in first[1]
@@ -118,7 +120,8 @@ async def test_task_first_then_natural_resume_pause_and_decline(db):
         "Of course. Good luck with the train."
     ]
     assert await send(5, "Summarize this note") == ["Task handled."]
-    await send(6, resume)
+    assert "Summarize this note" in kit.loop._planner.calls[-1][1][0].text
+    assert "call you" in (await send(6, resume))[0]
     await send(7, "I'm not interested in personalizing anything")
     assert not await ws.needs_bootstrap()
     assert not await ws.profile()

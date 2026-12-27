@@ -50,6 +50,7 @@ class Topic:
     query: str
     terms: frozenset[str]
     references: frozenset[str]
+    anchor: frozenset[str] = frozenset()
 
     @classmethod
     def for_turn(cls, text, *, quote="", previous=()):
@@ -76,6 +77,21 @@ class Topic:
                         break
         query = f"{hint}\n{text}" if hint else text
         return cls(query, frozenset(_terms(query)), frozenset(_references(query)))
+
+    @classmethod
+    def anchored(cls, text, questions):
+        if not questions or "chat" in classify(text).routes:
+            return cls.for_turn(text)
+        query = "\n".join((*questions, text))
+        return cls(
+            query,
+            frozenset(_terms(query)),
+            frozenset(_references(query)),
+            frozenset(_terms(questions[0])),
+        )
+
+    def supports(self, body):
+        return not self.anchor or bool(self.anchor.intersection(tokenize(body)))
 
     def matches(self, body):
         # A sender's name and the date in a chunk header are not the topic.
@@ -128,7 +144,7 @@ def related_activity(topic, events, *, anchors=(), limit=4):
         body = app_text(event)
         if not body:
             continue
-        score = topic.matches(body)
+        score = topic.matches(body) if topic.supports(body) else 0
         keys = _links(event, body)
         identities = set(getattr(event, "entity_ids", ()))
         if score >= 2 or event.id in seeds:

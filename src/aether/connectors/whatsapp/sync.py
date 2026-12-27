@@ -12,12 +12,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ...chat.search import conversation_terms
 from ...media.store import MediaStoreFull, sniff_media_type
 from ...memory import storage
 from ...memory.enrich import heuristic_floor
 from ...memory.events import IngestResult
-from ...memory.lexical import tokenize
 from ...whatsapp_identity import direct, number, phone
 from ..attachments import MAX_ATTACHMENT_BYTES, scoped_document
 from ..base import Attachment, classify_attachment
@@ -88,6 +86,7 @@ class Exchange:
     background: tuple[str, ...] = ()
     checked: tuple[str, ...] = ()
     file_refs: tuple[str, ...] = ()
+    subject: str = ""
 
     def matches(self, ref):
         return bool(ref) and ref in (self.request_id, self.reply_id)
@@ -125,7 +124,7 @@ class Sync:
                 return turn.answer
         return None
 
-    def remember(self, message, reply_id, answer, *, background, checked, file_refs=()):
+    def remember(self, message, reply_id, answer, *, background, checked, file_refs=(), subject=""):
         if self._dialogue_revision != message.memory_revision:
             self.dialogue.clear()
             self._dialogue_revision = message.memory_revision
@@ -141,11 +140,12 @@ class Sync:
                 tuple(sorted(background)),
                 tuple(sorted(checked)),
                 file_refs,
+                subject,
             )
         )
 
     def conversation(self, message):
-        """Keep complete exchanges together. A direct reply selects its thread."""
+        """Resolve against the private window before trimming dialogue for display."""
         if self._dialogue_revision != message.memory_revision:
             self.dialogue.clear()
             self._dialogue_revision = message.memory_revision
@@ -162,19 +162,7 @@ class Sync:
                     if not ref:
                         break
             return list(reversed(thread))
-        if len(turns) <= 4:
-            return turns
-        # Reserve the newest exchanges for conversational continuity. A named
-        # topic can bring an older exchange back into the limited prompt.
-        terms = conversation_terms(message.text) - {"mine"}
-        if not terms:
-            terms = conversation_terms(turns[-1].question)
-
-        def overlap(turn):
-            return len(terms.intersection(tokenize(f"{turn.question} {turn.quote} {turn.answer}")))
-
-        older = max(reversed(turns[:-3]), key=overlap)
-        return [older, *turns[-3:]]
+        return turns
 
     def invalidate_history(self):
         self.version += 1

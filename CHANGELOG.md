@@ -219,11 +219,21 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Changed
 
+- WhatsApp, Telegram and Discord now follow recent subjects before searching
+  other apps. You can correct a detail, switch topics and return to an earlier
+  discussion. An unclear reference can send short excerpts of earlier requests
+  from this chat to the reasoning model for an additional check. This does not
+  change saved profile entries or grant permission to act.
+
 - The panel opens on **Live Activity** instead of **Home**. Manage ongoing
   responsibilities in **Tasks** and mark promises done in **Memory & Context**.
   The **Saved priorities** card has been removed.
 
 ### Fixed
+
+- Short follow-ups about a shared image or video now use its actual file type
+  and available analysis instead of picking an unrelated email about a video
+  interview. If the selected file is missing, Aether can ask for it again.
 
 - WhatsApp replies can read quoted video notes and media up to 20 MiB,
   reuse recent self-chat references, and distinguish a thumbnail or caption

@@ -12,6 +12,7 @@ from ..scope import AccessChanged, require_access, scope_key
 from ..tools.model import digest
 from ..tools.result import ToolOutcome
 from .access import revision
+from .conversation import Conversation
 from .focus import FocusState
 from .lexical import tokenize
 from .pipeline import PipelineResult
@@ -112,6 +113,8 @@ class ScopedRead:
         self.reply_reference = ""
         self.dialogue = ""
         self.topic_history = []
+        self.conversation = Conversation()
+        self.local_only = False
         self.owner_reports = {}
         self.ids = set()
         self.gaps = set()
@@ -499,6 +502,9 @@ class ScopedRead:
             and row.get("exchange")
             and row["exchange"] != self.message.message_id
         ]
+        if not search and conversational and self.local_only:
+            keys = self.conversation.keys
+            prior = [row for row in prior if row["exchange"] in keys]
         self_reference = (
             self.intent == "historical"
             and len(prior) == 1
@@ -761,7 +767,12 @@ class ScopedRead:
                 room -= allowance - await self._history(
                     text, lines, allowance, exchange, search=search
                 )
-        if not self.comparison and (not self.message.reply_to_id or exchange or associated):
+        scoped_only = self.local_only and not search and not associated and not exchange
+        if (
+            not scoped_only
+            and not self.comparison
+            and (not self.message.reply_to_id or exchange or associated)
+        ):
             room = await self._sources(
                 text, lines, room, exchange, associated, max(0, min(64, limit))
             )
@@ -780,10 +791,14 @@ class ScopedRead:
                 room -= len(warning) + 1
         await require_access()
         result = PipelineResult(classify(text, focus=self.focus), Packed(gate="skip"))
-        if self.pipeline and room > 0:
+        if self.pipeline and room > 0 and not scoped_only:
             try:
                 if not search and not self.gaps and not self.ambiguity and not self.comparison:
-                    options["topic"] = Topic.for_turn(text, previous=self.topic_history)
+                    options["topic"] = (
+                        self.conversation.topic(text)
+                        if self.conversation.turns and not associated
+                        else Topic.for_turn(text, previous=self.topic_history)
+                    )
                 result = await self.pipeline.run(
                     text,
                     focus=self.focus,

@@ -96,6 +96,7 @@ class ChatHistory:
         *,
         exchange: str = "",
         file_refs: tuple[str, ...] = (),
+        thread: dict | None = None,
         at: datetime | None = None,
     ) -> None:
         scope = current_scope()
@@ -106,6 +107,8 @@ class ChatHistory:
         async with self._pool.acquire() as conn, conn.transaction():
             await guard_write(conn)
             extra = {"files": file_refs} if exchange and direction == "out" and file_refs else {}
+            if exchange and direction == "out" and thread:
+                extra["thread"] = thread
             await self._insert(conn, surface, direction, text, key, exchange, at, extra)
 
     async def _insert(self, conn, surface, direction, text, key, exchange, at, extra):
@@ -170,6 +173,7 @@ class ChatHistory:
                     "text": payload.get("text", ""),
                     "at": row["created_at"].isoformat(),
                     **({"exchange": payload.get("exchange", "")} if scoped else {}),
+                    **(payload.get("thread", {}) if scoped else {}),
                     **(
                         {"file_refs": tuple(payload["files"])}
                         if scoped and payload.get("files")

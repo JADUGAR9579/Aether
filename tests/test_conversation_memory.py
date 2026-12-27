@@ -1,0 +1,147 @@
+"""Conversation links come only from delivered, visible exchanges."""
+
+from dataclasses import replace
+
+import pytest
+from fakes import FakeProvider, FakeTranscript
+from test_agent_loop import LoopKit, _msg
+
+from aether.llm.types import Turn
+from aether.memory.conversation import Conversation, ExchangeRef, delivered, resolve
+from aether.scope import AccessChanged, use_scope
+
+
+def test_failed_unanswered_and_current_messages_cannot_change_focus():
+    rows = [
+        {"direction": "in", "exchange": "a", "text": "Sam handles hardware"},
+        {"direction": "in", "exchange": "b", "text": "Later unanswered question"},
+        {"direction": "out", "exchange": "a", "text": "Done", "reply": "ra", "subject": "robot"},
+        {"direction": "in", "exchange": "c", "text": "Failed question"},
+        {"direction": "out", "exchange": "c", "text": "Error", "failed": True},
+        {"direction": "out", "exchange": "old", "text": "Orphan"},
+        {"direction": "in", "exchange": "now", "text": "Current"},
+        {"direction": "out", "exchange": "now", "text": "Not delivered"},
+    ]
+    assert delivered(rows, [], "now") == [
+        ExchangeRef("a", "Sam handles hardware", "robot", reply="ra")
+    ]
+
+
+@pytest.mark.parametrize("choice", ["99", "false", "[1,1]", "[2, 3]", '"2"', "-1"])
+async def test_unclear_or_invalid_choice_never_selects_an_arbitrary_object(choice):
+    prior = [
+        ExchangeRef("a", "first invoice", files=("one",)),
+        ExchangeRef("b", "second invoice", files=("two",)),
+    ]
+    model = FakeProvider([Turn(text='{"choice":' + choice + ',"local":true}')])
+    selected, _ = await resolve(_msg("send the invoice"), prior, model)
+    assert selected.ambiguous and selected.local and not selected.files
+    assert len(model.calls) == 1 and model.calls[0][-1] == []
+
+
+async def test_comparison_is_not_a_new_delivery_target_and_explicit_reply_wins():
+    prior = [
+        ExchangeRef("a", "first invoice", files=("one",), reply="out"),
+        ExchangeRef("b", "second invoice", files=("two",)),
+    ]
+    model = FakeProvider([Turn(text='{"choice":[1,2],"local":true}')])
+    selected, _ = await resolve(_msg("compare both invoices"), prior, model)
+    assert selected.comparison and selected.files == ("one", "two") and not selected.subject
+    prior.append(ExchangeRef("c", "updated invoice", subject="a", files=("new",)))
+    selected, _ = await resolve(_msg("explain", reply_to_id="out"), prior, model)
+    assert selected.files == ("one",) and selected.subject == "a"
+    selected, _ = await resolve(_msg("explain", reply_to_id="missing"), prior, model)
+    assert not selected.files and selected.local
+    assert len(model.calls) == 1
+
+
+async def test_resolution_access_is_rechecked_after_model_completion():
+    checks = iter([True, False])
+
+    async def valid():
+        return next(checks)
+
+    model = FakeProvider([Turn(text='{"choice":1,"local":true}')])
+    with use_scope(None, valid), pytest.raises(AccessChanged):
+        await resolve(
+            _msg("usme kya bola?"), [ExchangeRef("a", "Robot demonstration", files=("f",))], model
+        )
+
+
+def test_compaction_retains_owner_correction_and_drops_other_subjects():
+    turns = tuple(
+        ExchangeRef(str(i), q, "a")
+        for i, q in enumerate(
+            [
+                "Robot project",
+                "Actually Sam handles hardware",
+                "What else?",
+                "Go on",
+                "Go on",
+                "Go on",
+                "Go on",
+            ]
+        )
+    )
+    compacted = Conversation(turns).compact()
+    assert "Robot project" in compacted and "Actually Sam handles hardware" in compacted
+    assert "Go on" not in compacted
+
+
+@pytest.mark.parametrize("surface", ["discord", "telegram"])
+async def test_anchored_followup_preserves_correction_and_rejects_unrelated_application(surface):
+    from test_topics import event, pipeline
+
+    transcript = FakeTranscript(
+        [
+            {"surface": surface, "direction": "in", "exchange": "old", "text": "Orion internship"},
+            {"surface": surface, "direction": "out", "exchange": "old", "text": "Which location?"},
+            {
+                "surface": surface,
+                "direction": "in",
+                "exchange": "correction",
+                "text": "Actually Pune, not Mumbai",
+            },
+            {
+                "surface": surface,
+                "direction": "out",
+                "exchange": "correction",
+                "subject": "old",
+                "text": "Understood.",
+            },
+        ]
+    )
+    provider = FakeProvider([Turn(text="Pune university students.")])
+    kit = LoopKit(
+        provider,
+        transcript=transcript,
+        query_pipeline=pipeline(
+            [
+                event(1, "gmail", "Orion Pune eligible students"),
+                event(2, "gmail", "Distant university eligible students"),
+            ]
+        ),
+    )
+    kit.connector.name = surface
+    getattr(kit.loop._config.messaging, surface).owner_id = 1
+    await kit.loop._turn([replace(_msg("Am I eligible?"), surface=surface, message_id="new")], [])
+    prompt = "\n".join(m.text for m in provider.calls[0][1])
+    assert "Actually Pune" in prompt and "Orion Pune eligible" in prompt
+    assert "Distant university" not in prompt and prompt.endswith("Am I eligible?")
+    assert transcript.rows[-1]["subject"] == "old"
+
+
+async def test_model_can_restore_and_correct_an_earlier_subject_without_rewriting_the_request():
+    prior = [
+        ExchangeRef("a", "Sam is programming the exhibition robot"),
+        ExchangeRef("b", "Summer placements"),
+    ]
+    question = "Actually he handles hardware, not programming."
+    model = FakeProvider([Turn(text='{"choice":1,"local":true}')])
+    selected, _ = await resolve(_msg(question), prior, model)
+    assert selected.subject == "a" and selected.local
+    assert question in model.calls[0][1][0].text
+    prior.append(ExchangeRef("c", question, selected.subject))
+    selected, _ = await resolve(_msg("What about him?"), prior)
+    assert [t.key for t in selected.turns] == ["a", "c"]
+    assert question in selected.topic("What about him?").query

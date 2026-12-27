@@ -1085,3 +1085,64 @@ async def test_unavailable_quote_does_not_discard_caption(chat):
     await kit.loop._tick()
     prompt = answer.calls[0][1][-1].text
     assert "blue project" in prompt and "could not be read" in prompt
+
+
+@pytest.mark.parametrize("kind, prefix", [("video", b"....ftyp"), ("image", b"\xff\xd8\xff")])
+@pytest.mark.parametrize("chat", [True], indirect=True)
+async def test_media_followup_keeps_actual_type_not_old_interview_email(chat, kind, prefix):
+    from test_query_pipeline_loop import _pipeline
+
+    wa, b, kit, _ = chat
+    loop = kit.loop
+    loop._events = wa.sync.events
+    loop._query_pipeline = _pipeline((1, 1, "Video interview: shortlisted by the HR team"))
+    wa.sync.dialogue.append(
+        Exchange("old", "old-answer", "What about this email?", "Shortlisted by the HR team")
+    )
+    answers = FakeProvider(
+        [
+            Turn(text="A robot demonstration."),
+            Turn(text="Yes."),
+            Turn(text="A robot."),
+            Turn(text="A job interview."),
+        ]
+    )
+    loop._providers = FakeRegistry(answers)
+    vision = FakeProvider([Turn(text="A student demonstrates a robot in a red jersey.")])
+    loop._attachments = AttachmentProcessor(
+        FakeRegistry(vision), wa.sync.events, media=wa.sync.media
+    )
+    b.data = prefix + b"test"
+
+    async def ask(key, question, **kwargs):
+        await wa.sync.receive(wa.access, incoming(wa, key, "/a " + question, **kwargs))
+        await loop._tick()
+        return "\n".join(m.text for m in answers.calls[-1][1])
+
+    first = await ask(
+        "question",
+        "whats this",
+        reply_id="robot",
+        reply_author=wa.identity.owner,
+        quote={"file": file(b.data)},
+    )
+    second = await ask("confirm", "its video?")
+    third = await ask("again", "is it a photo or a video?")
+    for context in (second, third, first):
+        assert "red jersey" in context
+        assert f"File type: {kind}" in context
+        assert "HR team" not in context
+    assert len(vision.calls) == 1
+    assert wa.sync.dialogue[-1].file_refs == ("robot",)
+    changed = await ask("switch", "What did the HR team email say about the interview?")
+    assert "HR team" in changed and "red jersey" not in changed
+    # The original question and follow-ups no longer fit in the four-pair
+    # prompt window. Only the authorized file description names the robot.
+    for i in range(3):
+        wa.sync.dialogue.append(Exchange(f"note{i}", f"ack{i}", f"New topic {i}", "All right"))
+    answers.turns.append(Turn(text="The robot demonstration."))
+    restored = await ask("return", "Back to that robot")
+    assert "red jersey" in restored and "HR team" not in restored
+    assert wa.sync.dialogue[-1].subject == "question"
+    assert wa.sync.dialogue[-1].file_refs == ("robot",)
+    assert len(vision.calls) == 1

@@ -355,6 +355,8 @@ class Retriever:
         for candidate in candidates:
             if source and candidate.source != source:
                 continue
+            if not topic.supports(candidate.text):
+                continue
             overlap = topic.matches(candidate.text)
             semantic = candidate.vector_similarity >= self._cfg.gate_min_vector
             if not (

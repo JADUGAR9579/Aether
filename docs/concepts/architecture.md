@@ -322,6 +322,7 @@ encrypted store under a separate keyring.
 | `context.py` | Assembles the prompt context |
 | `views.py` | Structured views read off the resident index |
 | `focus.py` | One sealed working set per chat |
+| `conversation.py` | Rebuilds recent subjects from delivered exchanges before retrieval |
 | `recall.py` | Scoped objective, conversation and source lookup for owner turns |
 | `work.py` | Owner-confirmed objectives and revision checks, independent of job execution |
 | `conclusions.py` | Caches state-of-now answers with `as_of` and `valid_until` |
@@ -389,7 +390,7 @@ event index, rebuilt from PostgreSQL at startup. The current message or selected
 reply takes precedence over filename, prior exchange and content matches. At most
 two excerpts of 3,200 characters each accompany a follow-up, as untrusted data.
 WhatsApp exchanges keep the source message references, not raw files or
-file-derived answers. Telegram keeps the references alongside the delivered
+file-derived answers. Telegram and Discord keep the references alongside the delivered
 reply in its encrypted transcript. They are only read in the same chat and
 older replies without them remain usable. Follow-ups recheck file access,
 then use the latest
@@ -399,12 +400,33 @@ text present in the current model input, not the filename or earlier caption.
 
 #### Conversation-aware search
 
-On WhatsApp, Telegram and Discord, the current request controls the operation.
-A quote or an earlier question from the same permitted conversation can supply
-a search hint for a short follow-up. Hints do not authorize actions, resolve
-approval targets or enter the shared rewrite cache. The scoped work allocator
-uses only questions that fit its authorized context. A new subject can replace
-the hint. Explicit searches remain independent of the automatic context.
+Aether resolves the current subject before searching other apps. A new file or
+explicit reply takes priority. Short follow-ups can reuse an earlier file even
+when the question shares no words with its description. The model receives the
+file type separately from the saved analysis. If that source is gone, Aether
+asks for it rather than selecting a different file. Conversation references
+are not new instructions, approval targets or evidence of current facts.
+
+Telegram and Discord rebuild subjects from up to 20 encrypted transcript rows
+in the same verified chat. Successful replies carry the exchange, subject and
+reply references. A failed delivery does not advance the subject. WhatsApp
+uses its eight-exchange private window, cleared on reconnect or access change.
+A permitted upload may still be reopened by name or direct reply after a
+restart. A bare follow-up cannot rely on an expired private window.
+
+For uncertain references the configured reasoning model can receive the current
+request, bounded first and latest owner questions from up to eight candidate
+subjects, and matching words from the current request. This optional call has
+no tools and a six-second timeout. It can identify a new subject, continue one,
+compare two or ask for clarification. Invalid choices do not open an arbitrary
+file. This decision cannot authorize actions or modify the standing profile.
+
+The ordinary prompt keeps up to four recent exchanges and can include short
+excerpts of older owner messages on the selected subject. Newer corrections
+take precedence. A local file follow-up skips general background search. When
+more evidence is needed, prior owner wording can narrow automatic retrieval;
+explicit searches remain available. Subject links do not enter the shared
+rewrite cache. There is no additional database or summary copy to forget.
 
 With `memory.query_pipeline` enabled, keyword and optional semantic retrieval
 share that topic. For each turn Aether considers up to 100 recent in-memory

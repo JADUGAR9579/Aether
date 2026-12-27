@@ -317,7 +317,8 @@ class AttachmentProcessor:
         if not text.strip():
             return ""
         ref = f" (media id {kept.media_id})" if kept else ""
-        return f"{name}{ref}:\n{text[:DOC_TEXT_CAP]}"
+        kind = "document" if attachment.kind == "doc" else attachment.kind
+        return f"File type: {kind} ({attachment.media_type})\n{name}{ref}:\n{text[:DOC_TEXT_CAP]}"
 
     async def whatsapp_upload(self, message, attachment, *, quoted=False):
         """Keep an explicitly shared owner file separate from synced chat history."""

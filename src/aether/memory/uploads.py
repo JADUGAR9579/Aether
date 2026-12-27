@@ -8,7 +8,6 @@ from dataclasses import dataclass
 
 from ..scope import current_scope, require_access, upload_scope, visible_event
 from .lexical import tokenize
-from .query import refers_back
 from .topics import Topic
 
 UPLOAD_KINDS = frozenset({"shared_doc", "shared_image", "shared_audio", "shared_video"})
@@ -92,129 +91,117 @@ class FileContext:
     focus: str = ""
 
 
-def transcript_files(rows, message):
-    """Follow delivered file references only inside this scoped transcript."""
-    questions = {
-        row["exchange"]: row["text"]
-        for row in rows
-        if row["direction"] == "in"
-        and row.get("exchange")
-        and row["exchange"] != message.message_id
-    }
-    if not questions:
-        return (), ()
-    last = next(reversed(questions))
-    links = {
-        row["exchange"]: row["file_refs"]
-        for row in rows
-        if row["direction"] == "out" and row.get("file_refs") and row.get("exchange") in questions
-    }
-    selected = message.reply_to_id or last
-    refs = (selected, *links.get(selected, ()))
-    previous = [
-        question
-        for key, question in questions.items()
-        if key in refs or set(links.get(key, ())).intersection(refs)
-    ]
-    return refs, previous
-
-
 async def upload_context(store, message, *, prior_refs=(), missing=False):
     selected = await select_uploads(store, message, prior_refs=prior_refs, missing=missing)
     return selected.prompt
 
 
-async def select_uploads(store, message, *, prior_refs=(), previous=(), missing=False):
-    """Recheck current access before following a reference from a prior turn."""
+async def available_uploads(store, message):
+    """One bounded access-checked snapshot for topic matching and excerpt selection."""
     if not message.scope or message.scope != current_scope() or message.reply_file_context:
-        return FileContext()
+        return []
     with upload_scope():
         await require_access()
         rows = await store.recent_uploads()
         await require_access()
-        topic = Topic.for_turn(message.text)
-        terms = topic.terms
-        continuation = (
-            not terms
-            or refers_back(message.text)
-            or "this" in message.text.casefold().split()
-            or terms <= {"number", "nos", "detail", "id", "code", "value"}
+        return [
+            row
+            for row in rows
+            if visible_event(row)
+            and row.kind in UPLOAD_KINDS
+            and isinstance(row.payload, dict)
+            and row.meta.get("memory_revision") == message.memory_revision
+        ]
+
+
+def upload_matches(rows, terms):
+    """Expose only the current question's overlapping terms, never file contents."""
+    matches = {}
+    for row in rows:
+        data = row.payload
+        source = row.meta.get("source_message") or data.get("source_message")
+        if source:
+            text = " ".join(
+                (str(data.get("filename", "")), str(data.get("file_caption", "")), _text(data))
+            )
+            matches.setdefault(source, set()).update(terms.intersection(tokenize(text)))
+    return matches
+
+
+async def select_uploads(store, message, *, prior_refs=(), previous=(), missing=False):
+    rows = await available_uploads(store, message)
+    return select_excerpts(rows, message, prior_refs=prior_refs, previous=previous, missing=missing)
+
+
+def select_excerpts(rows, message, *, prior_refs=(), previous=(), missing=False, comparison=False):
+    topic = Topic.for_turn(message.text)
+    terms = topic.terms
+    names = {
+        term
+        for word in message.text.split()
+        if word[:1].isupper() or any(ch.isdigit() for ch in word)
+        for term in tokenize(word)
+        if len(term) >= 4
+    }
+    names.intersection_update(terms)
+    ranked = []
+    for row in rows:
+        payload = row.payload
+        source = row.meta.get("source_message") or payload.get("source_message")
+        direct = bool(source and source in (message.message_id, message.reply_to_id))
+        active = bool(
+            source and (source in prior_refs or payload.get("request_message") in prior_refs)
         )
-        names = {
-            term
-            for word in message.text.split()
-            if word[:1].isupper() or any(ch.isdigit() for ch in word)
-            for term in tokenize(word)
-            if len(term) >= 4
-        }
-        names.intersection_update(terms)
-        ranked = []
-        for row in rows:
-            if (
-                not visible_event(row)
-                or row.kind not in UPLOAD_KINDS
-                or not isinstance(row.payload, dict)
-            ):
-                continue
-            if row.meta.get("memory_revision") != message.memory_revision:
-                continue
-            payload = row.payload
-            source = row.meta.get("source_message") or payload.get("source_message")
-            direct = bool(source and source in (message.message_id, message.reply_to_id))
-            active = bool(
-                source and (source in prior_refs or payload.get("request_message") in prior_refs)
+        if not direct and (
+            missing or message.attachments or (not active and (message.reply_to_id or prior_refs))
+        ):
+            continue
+        text = _text(payload)
+        if missing and not text:
+            continue
+        name = str(payload.get("filename") or "file")[:255]
+        named = bool(
+            len(name) > 2
+            and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", message.text, re.I)
+        )
+        hits = topic.matches(text)
+        # One ordinary word cannot revive an unrelated document. A distinct
+        # name in a short question can still identify a row after restart.
+        if not (
+            direct or active or named or hits >= 2 or hits and names.intersection(tokenize(text))
+        ):
+            continue
+        score = (direct, named and not comparison, active, hits, row.occurred_at)
+        focus, prior = _prior_selection(text, terms, previous if active else ())
+        excerpt = _excerpt(text, terms, 3200, prior)
+        ranked.append(
+            (
+                score,
+                source,
+                excerpt,
+                {
+                    "file": name,
+                    "type": "File type: "
+                    + row.kind.removeprefix("shared_").replace("doc", "document"),
+                    "format": payload.get("media_type", ""),
+                    "coverage": "saved excerpt" if excerpt else "contents unavailable",
+                    **({"media id": payload["media_id"]} if payload.get("media_id") else {}),
+                    "channel": message.surface,
+                    **(
+                        {"file caption": payload["file_caption"]}
+                        if payload.get("file_caption")
+                        else {}
+                    ),
+                    "shared": row.occurred_at.date().isoformat(),
+                    **(
+                        {"latest row selection": focus}
+                        if focus
+                        else {"earlier question": str(payload.get("caption") or "")[:600]}
+                    ),
+                    "excerpt": excerpt or "No readable text available.",
+                },
             )
-            if not direct and (
-                missing or message.attachments or (message.reply_to_id and not active)
-            ):
-                continue
-            text = _text(payload)
-            if missing and not text:
-                continue
-            name = str(payload.get("filename") or "file")[:255]
-            named = bool(
-                len(name) > 2
-                and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", message.text, re.I)
-            )
-            hits = topic.matches(text)
-            # One ordinary word cannot revive an unrelated document. A distinct
-            # name in a short question can still identify a row after restart.
-            if not (
-                direct
-                or named
-                or hits >= 2
-                or active
-                and (hits or continuation or message.reply_to_id)
-                or hits
-                and names.intersection(tokenize(text))
-            ):
-                continue
-            score = (bool(direct), named, bool(active), hits, row.occurred_at)
-            focus, prior = _prior_selection(text, terms, previous if active else ())
-            excerpt = _excerpt(text, terms, 3200, prior)
-            ranked.append(
-                (
-                    score,
-                    source,
-                    excerpt,
-                    {
-                        "file": name,
-                        "channel": message.surface,
-                        **(
-                            {"file caption": payload["file_caption"]}
-                            if payload.get("file_caption")
-                            else {}
-                        ),
-                        "shared": row.occurred_at.date().isoformat(),
-                        **(
-                            {"latest row selection": focus}
-                            if focus
-                            else {"earlier question": str(payload.get("caption") or "")[:600]}
-                        ),
-                        "excerpt": excerpt or "No readable text available.",
-                    },
-                )
-            )
+        )
     ranked.sort(key=lambda item: item[0], reverse=True)
     if not ranked:
         return FileContext()
