@@ -145,7 +145,7 @@ class MediaStore:
             raise ValueError("the media store refuses empty bytes")
         if transaction is None:
             await require_access()
-        key = scope_key() if origin != "whatsapp" else ""
+        key = scope_key() if origin not in ("whatsapp", "contact_upload") else ""
         mac = self._cipher.media_tag(data, origin, key)
         media_type = sniff_media_type(data)
         async with (
@@ -220,7 +220,12 @@ class MediaStore:
         return await self.get(media_id, max_bytes=len(data)) if media_id else None
 
     async def get(
-        self, media_id: int, *, event_id: int | None = None, max_bytes: int | None = None
+        self,
+        media_id: int,
+        *,
+        event_id: int | None = None,
+        max_bytes: int | None = None,
+        contact_check=None,
     ) -> MediaRecord | None:
         """One blob opened, its last use refreshed. None means the caller
         should say the plain words — gone, evicted, or unreadable all
@@ -235,7 +240,13 @@ class MediaStore:
         meta = self._meta(row, media_id)
         if (
             not meta
-            or not self._visible(meta)
+            or (meta.get("origin") != "whatsapp" and not self._visible(meta))
+            or (
+                meta.get("origin") == "contact_upload"
+                and (
+                    not contact_check or not event_id or not await contact_check(event_id, media_id)
+                )
+            )
             or (
                 meta.get("origin") == "whatsapp"
                 and (
@@ -261,12 +272,19 @@ class MediaStore:
             event_id, media_id
         ):
             return None
+        if meta.get("origin") == "contact_upload" and not await contact_check(event_id, media_id):
+            return None
         return MediaRecord(
             media_id=media_id,
             filename=str(meta.get("filename", "")),
             media_type=str(meta.get("media_type", "")),
             size=int(row["size"]),
             data=data,
+        )
+
+    async def stored(self, media_id):
+        return await self._pool.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM media_blobs WHERE id=$1)", media_id
         )
 
     async def recent(self, limit: int = 8) -> list[MediaSummary]:
@@ -285,7 +303,11 @@ class MediaStore:
         for row in rows:
             media_id = int(row["id"])
             meta = self._meta(row, media_id)
-            if not meta or not self._visible(meta) or meta.get("origin") == "whatsapp":
+            if (
+                not meta
+                or not self._visible(meta)
+                or meta.get("origin") in ("whatsapp", "contact_upload")
+            ):
                 continue
             summaries.append(
                 MediaSummary(

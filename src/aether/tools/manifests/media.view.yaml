@@ -1,10 +1,10 @@
-# Look again at a stored image.
+# Inspect a saved image or contact attachment.
 id: media.view
 legacy: look_at_media
 risk: external
 decision: allow
 provenance: owner
 core: false
-summary: Look again at a stored image.
+summary: Inspect a saved image or contact attachment.
 mode: live
 background: true

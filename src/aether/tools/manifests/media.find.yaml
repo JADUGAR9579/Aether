@@ -5,4 +5,4 @@ risk: read
 decision: allow
 provenance: none
 core: false
-summary: Find stored files and their IDs before viewing or sharing.
+summary: Find uploads and contact files by sender, message or contents before answering or sharing.

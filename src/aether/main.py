@@ -809,6 +809,8 @@ def create_app(
 
         app.state.whatsapp = WhatsAppConnector(config, pool, cipher)
         native = register_native_tools(
+            mail_account=provider_runtime.mail_account,
+            attachment_processor=app.state.attachments,
             whatsapp=app.state.whatsapp,
             registry=tools,
             schedule_lead_seconds=config.tools.schedule_lead_seconds,

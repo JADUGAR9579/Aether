@@ -270,7 +270,8 @@ class DiscordConnector(MessagingConnector):
             self.name, message.author.id, chat_ref, str(message.id), self._owner_id
         )
         attachments = await self._collect_attachments(message) if origin else []
-        if not message.content and not attachments:
+        deferred = not origin and getattr(message, "attachments", None)
+        if not message.content and not attachments and not deferred:
             return
         if origin:
             self._channel = message.channel
@@ -294,6 +295,7 @@ class DiscordConnector(MessagingConnector):
                     else ""
                 ),
                 attachments=tuple(attachments),
+                load_files=(lambda: self._collect_attachments(message)) if deferred else None,
             )
         )
 

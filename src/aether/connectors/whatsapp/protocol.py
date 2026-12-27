@@ -178,6 +178,7 @@ class Quote(Model):
     text: str = Field(default="", max_length=32768)
     file: Attachment | None = None
     missing_file: bool = False
+    preview: str = Field(default="", max_length=45000)
 
 
 class Message(Conversation):

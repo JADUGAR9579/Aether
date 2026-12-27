@@ -130,6 +130,11 @@ class InboundMessage:
     reply_file_context: str = field(default="", repr=False)
     unavailable: Literal["", "message", "file"] = ""
     sent_at: datetime | None = None
+    load_files: Callable[[], Awaitable[list[Attachment]]] | None = field(
+        default=None, repr=False, compare=False
+    )
+    preview_only: bool = False
+    file_caption: str = ""
 
 
 InboundHandler = Callable[[InboundMessage], Awaitable[None]]

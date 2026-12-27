@@ -80,7 +80,7 @@ from ..memory.events import Event, EventStore, listed_contact
 from ..memory.focus import Focus
 from ..memory.held_notes import HeldNotes, MemoryHeldNotes
 from ..memory.inbound import MemoryInboundStates, inbound_key
-from ..memory.mail import MAIL_KIND, MAIL_SOURCE, render_mail_event, split_mail
+from ..memory.mail import MAIL_KIND, MAIL_SOURCE, parse_addresses, render_mail_event, split_mail
 from ..memory.pipeline import QueryPipeline
 from ..memory.query import live_lookup, refers_back
 from ..memory.recall import ScopedRead, current_read, use_read
@@ -2106,7 +2106,16 @@ class AgentLoop:
                         return replace(message, unavailable="")
             except Exception:
                 log.warning("Could not verify the quoted exchange.")
-        if message.reply_file and not missing:
+        if message.preview_only:
+            saved = await select_uploads(self._events, message, missing=True)
+            if saved.evidence:
+                return replace(
+                    message,
+                    unavailable="",
+                    reply_file=None,
+                    reply_file_context="Saved file:\n" + "\n".join(saved.evidence),
+                )
+        if message.reply_file and (not missing or message.preview_only):
             try:
                 if self._attachments:
                     async with asyncio.timeout(self._config.agent.turn_timeout_seconds):
@@ -2116,7 +2125,9 @@ class AgentLoop:
                             retained_only=bool(message.memory_revision),
                         )
                     if context:
-                        return replace(message, reply_file=None, reply_file_context=context)
+                        return replace(
+                            message, unavailable="", reply_file=None, reply_file_context=context
+                        )
             except Exception:
                 log.warning("Could not read the quoted file.")
             missing = "file"
@@ -2129,6 +2140,13 @@ class AgentLoop:
                 return replace(
                     message, unavailable="", reply_file_context=f"Saved file:\n{contents}"
                 )
+        if missing == "file" and message.whatsapp and message.reply_to_text.strip():
+            return replace(
+                message,
+                unavailable="",
+                reply_file=None,
+                reply_file_context="Only the caption is available. The file itself could not be read.",
+            )
         text = (
             "I couldn't read that file. Please resend it or paste the relevant text here."
             if missing == "file"
@@ -2338,13 +2356,46 @@ class AgentLoop:
                     messages.append(message)
                     continue
                 with use_scope(message.scope, lambda m=message: self._current(m)):
+                    meta = {"scope": message.scope.key if message.scope else "contact"}
+                    if not command_origin:
+                        meta.update(
+                            message_id=message.message_id,
+                            reply_id=message.reply_to_id,
+                            actor=message.actor_id,
+                            memory_revision=message.memory_revision,
+                            untrusted=True,
+                        )
+                        meta["binding"] = (
+                            list(message.connector.account_binding)
+                            if getattr(message.connector, "account_binding", None)
+                            else []
+                        )
+                        meta["owner"] = str(
+                            getattr(self._config.messaging, message.surface).owner_id
+                        )
+                        if self._attachments and (message.load_files or message.attachments):
+                            try:
+                                await require_access()
+                                items = (
+                                    await message.load_files()
+                                    if message.load_files
+                                    else message.attachments
+                                )
+                                meta["files"] = await self._attachments.contact_files(
+                                    items, message.text
+                                )
+                            except Exception:
+                                log.warning("Could not save contact attachments.")
+                            if not await self._current(message):
+                                await self._inbound_states.mark_expired(record.id)
+                                continue
                     result = await self._events.ingest(
                         source=message.surface,
                         kind="chat_message",
                         payload={"text": message.text, "chat_ref": message.chat_ref},
                         sender=sender,
                         owner_chat=command_origin is not None,
-                        meta={"scope": message.scope.key if message.scope else "contact"},
+                        meta=meta,
                         dedup_key=inbound_key(
                             message.surface, message.chat_ref, message.message_id, ""
                         )
@@ -3312,6 +3363,40 @@ class AgentLoop:
             return False
         stored = 0
         for message in messages:
+            account = getattr(result, "mail_account", "")
+            files = {"mail_account": account} if account else {}
+            load = getattr(result, "mail_files", {}).get(message.message_id)
+            if (
+                load
+                and self._attachments
+                and message.sender
+                and len(parse_addresses(message.payload.get("sender"))) == 1
+                and listed_contact(
+                    self._config.contacts, "gmail", Sender(platform="email", handle=message.sender)
+                )
+            ):
+                rev = memory_revision()
+                if self.memory_access:
+                    current, prefs = await self.memory_access.read()
+                    if rev != current or prefs.restricted:
+                        load = None
+                if (
+                    load
+                    and hasattr(self._events, "known_message")
+                    and await self._events.known_message(MAIL_SOURCE, message.dedup_key)
+                ):
+                    load = None
+                if load:
+                    items = await load()
+                    if self.memory_access and not await self.memory_access.current(rev):
+                        raise AccessChanged
+                    context = (
+                        f"{message.payload.get('subject', '')}\n{message.payload.get('body', '')}"
+                    )
+                    files.update(
+                        files=await self._attachments.contact_files(items, context),
+                        memory_revision=rev,
+                    )
             ingest = await self._events.ingest(
                 source=MAIL_SOURCE,
                 kind=MAIL_KIND,
@@ -3322,6 +3407,7 @@ class AgentLoop:
                     "message_id": message.message_id,
                     "thread_id": message.thread_id,
                     "from_address": message.sender,
+                    **files,
                 },
                 dedup_key=message.dedup_key,
             )

@@ -799,6 +799,48 @@ class EventStore:
             return await self.whatsapp.read(event_id) if self.whatsapp else None
         return event
 
+    async def known_message(self, source, dedup_key):
+        """Skip costly attachment work for overlapping polls and forgotten mail."""
+        return await self._pool.fetchval(
+            "SELECT EXISTS(SELECT FROM events WHERE source_token=$1 AND dedup_mac=ANY($2::bytea[]))"
+            " OR EXISTS(SELECT FROM forgotten_events WHERE dedup_mac=ANY($2::bytea[]))",
+            self._cipher.blind_token("source", source),
+            self._cipher.dedup_tags(b"dedup:" + dedup_key.encode()),
+        )
+
+    async def contact_messages(self, event_id=None):
+        """Read sealed source rows only for the private attachment resolver."""
+        if self.access:
+            rev, prefs = await self.access.read()
+            if prefs.restricted or rev != revision():
+                return
+        sources = [
+            self._cipher.blind_token("source", name)
+            for name in ("telegram", "discord", "gmail", "whatsapp")
+        ]
+        rows = await self._pool.fetch(
+            "SELECT id, payload_enc, meta_enc, created_at FROM events WHERE source_token = ANY($1::bytea[]) AND ($2::bigint IS NULL OR id=$2) ORDER BY id DESC LIMIT 1000",
+            sources,
+            event_id,
+        )
+        for row in rows:
+            event = self._to_event(row)
+            if event.source == "whatsapp":
+                if self.whatsapp and self.whatsapp.visible(event.meta):
+                    yield event
+                continue
+            if event.kind == MAIL_KIND and event.source == MAIL_SOURCE:
+                sender = Sender(platform="email", handle=event.meta.get("from_address", ""))
+            elif event.kind == "chat_message" and event.meta.get("scope") == "contact":
+                sender = Sender(
+                    platform=event.source,
+                    handle=event.payload.get(SENDER_KEY, {}).get("handle", ""),
+                )
+            else:
+                continue
+            if sender.handle and listed_contact(self._contacts, event.source, sender):
+                yield event
+
     def visible_sources(self, ids):
         if not ids or not in_model_context():
             return True

@@ -1035,3 +1035,53 @@ async def test_whatsapp_respects_shared_memory_controls(chat, db, choice):
     await loop._tick()
     assert len(provider.calls) == 1
     assert await db.fetchval("SELECT count(*) FROM chat_messages") == 2
+
+
+@pytest.mark.parametrize(("kind", "prefix"), [("image", b"\xff\xd8\xff"), ("video", b"....ftyp")])
+async def test_large_quote_uses_media_and_caption(chat, kind, prefix):
+    wa, b, kit, _ = chat
+    b.data = prefix + bytes(4 * 1024 * 1024)
+    vision = FakeProvider([Turn(text="Revised count: 26")])
+    answer = FakeProvider([Turn(text="182")])
+    kit.loop._providers = FakeRegistry(answer)
+    kit.loop._attachments = AttachmentProcessor(FakeRegistry(vision), kit.events)
+    await wa.sync.receive(
+        wa.access,
+        incoming(
+            wa,
+            "question",
+            "what about seven units?",
+            reply_id="estimate",
+            reply_author=wa.identity.owner,
+            quote={"text": "estimate", "file": file(b.data)},
+        ),
+    )
+    await kit.loop._tick()
+    seen = vision.calls[0][1][-1]
+    assert "estimate" in seen.text and any(
+        getattr(block, "media_type", "").startswith(kind + "/")
+        and base64.b64decode(block.data_b64) == b.data
+        for block in seen.blocks
+    )
+    prompt = answer.calls[0][1][-1].text
+    assert "Revised count: 26" in prompt and "seven units" in prompt
+
+
+async def test_unavailable_quote_does_not_discard_caption(chat):
+    wa, _, kit, _ = chat
+    answer = FakeProvider([Turn(text="Only the caption is available.")])
+    kit.loop._providers = FakeRegistry(answer)
+    await wa.sync.receive(
+        wa.access,
+        incoming(
+            wa,
+            "question",
+            "which project?",
+            reply_id="receipt",
+            reply_author=wa.identity.owner,
+            quote={"text": "blue project", "missing_file": True},
+        ),
+    )
+    await kit.loop._tick()
+    prompt = answer.calls[0][1][-1].text
+    assert "blue project" in prompt and "could not be read" in prompt

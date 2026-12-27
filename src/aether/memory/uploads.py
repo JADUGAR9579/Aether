@@ -200,6 +200,11 @@ async def select_uploads(store, message, *, prior_refs=(), previous=(), missing=
                     {
                         "file": name,
                         "channel": message.surface,
+                        **(
+                            {"file caption": payload["file_caption"]}
+                            if payload.get("file_caption")
+                            else {}
+                        ),
                         "shared": row.occurred_at.date().isoformat(),
                         **(
                             {"latest row selection": focus}

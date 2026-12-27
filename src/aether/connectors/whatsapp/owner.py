@@ -13,7 +13,7 @@ from ...outbound import is_deliverable
 from ...tools.model import digest
 from ...whatsapp_identity import number
 from ..attachments import MAX_ATTACHMENT_BYTES
-from ..base import TASK_VERDICTS, InboundMessage, MessagingConnector
+from ..base import TASK_VERDICTS, Attachment, InboundMessage, MessagingConnector
 from .protocol import OwnerFile, OwnerReply, Receipt
 from .store import message_identity
 
@@ -104,6 +104,7 @@ class OwnerChat(MessagingConnector):
                     message_id=msg.message_id,
                     whatsapp=identity,
                     attachments=(attachment,),
+                    file_caption=re.sub(r"^/a(?:\s+|$)", "", msg.body),
                 )
             )
             return
@@ -149,6 +150,7 @@ class OwnerChat(MessagingConnector):
         quoted = previous or ""
         reply_file = None
         unavailable = ""
+        preview_only = False
         if msg.reply_id:
             if msg.quote and msg.reply_author:
                 quoted = quoted or msg.quote.text
@@ -162,6 +164,13 @@ class OwnerChat(MessagingConnector):
                         return
                 if msg.quote.missing_file or (msg.quote.file and not reply_file):
                     unavailable = "file"
+                    try:
+                        preview = base64.b64decode(msg.quote.preview, validate=True)
+                    except ValueError:
+                        preview = b""
+                    if preview.startswith(b"\xff\xd8\xff") and len(preview) <= 32 * 1024:
+                        preview_only = True
+                        reply_file = Attachment("image", "preview.jpg", "image/jpeg", preview)
             if not unavailable and not quoted.strip() and not reply_file:
                 unavailable = "message"
         ref = self._owner_ref(identity)
@@ -177,6 +186,7 @@ class OwnerChat(MessagingConnector):
                 reply_to_text=quoted,
                 reply_sender=reply_sender,
                 reply_file=reply_file,
+                preview_only=preview_only,
                 unavailable=unavailable,
             )
         )

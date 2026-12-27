@@ -591,6 +591,7 @@ class Sync:
                     "imported": imported,
                     "edited_at": msg.edited_at,
                     "reply_id": msg.reply_id,
+                    "message_id": msg.message_id,
                     "author": msg.author,
                     "untrusted": True,
                 }
@@ -956,6 +957,7 @@ class Sync:
                                 name,
                                 extra["imported"],
                                 lambda: self.check(access, chat),
+                                context=payload.get("text", ""),
                             )
                     if text:
                         payload["description"] = text

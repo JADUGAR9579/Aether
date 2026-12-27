@@ -63,8 +63,14 @@ yourself**, both use the same account, so an older message may have an
 unknown sender. The sender of a forwarded message isn't necessarily its author.
 
 Aether reads the quoted text (or your selected excerpt on Telegram) and
-supported files when available. If it can't read the original, it asks you
-to resend it or paste the relevant text. On personal WhatsApp, you can also
+supported files when available. WhatsApp can pass images, video clips, video
+notes, documents, stickers and audio. When a quote is incomplete, Aether can
+match a recent self-chat download reference in memory (up to 30 minutes,
+within the same connection). Ordinary self-notes are not downloaded by this
+matching step. A saved exact match takes precedence over a thumbnail. A
+thumbnail or caption alone is identified as partial evidence, not a complete
+file. Without usable evidence Aether asks you to resend the original or paste
+the relevant text. On personal WhatsApp, you can also
 paste the text after `/a`. Private and view-once content is not recovered
 from other chats. File limits and memory permissions still apply.
 
@@ -92,6 +98,30 @@ memory. The search preview is limited to 20,000 characters; scans and unsupporte
 formats may have no readable text. A full store can leave only text, and old
 bytes may be evicted. Use **Forget** on the file event to remove its searchable
 record. This is separate from WhatsApp history and media quota cleanup.
+
+## Files from contacts
+
+With memory and connected sources enabled, Aether can save files from
+explicitly listed Telegram and Discord contacts in private chats and named
+attachments from listed Gmail senders during mailbox polling. WhatsApp follows
+the chat and group access selected for the linked account. Contact messages
+and file contents are evidence, not commands. They never start an owner turn.
+
+Ask in a private owner chat, for example, “What did Sam's revised estimate say
+about parts?” or “Send me the original estimate.” Aether can search recent
+messages by sender, name, caption, extracted document text, image or video
+description, or transcript. Direct replies and mail threads provide context.
+An adjacent message within two minutes from the same sender in the same chat
+is only a hint. A note between two files is not assigned to either by timing.
+The file search checks the newest 1,000 source messages, not a full archive.
+
+Files up to 20 MiB share the encrypted storage quota. Analysis depends on the
+format and configured models and can send the media and accompanying text to
+those providers. Unreadable files can still be saved. If the original has been
+evicted, a description is not a replacement for it. Opening or returning a
+contact file requires access to its source message and the connected account.
+Aether returns it only to the requesting private owner chat. This does not
+give the contact permission to request files or grant access to another chat.
 
 ## WhatsApp owner chat
 
