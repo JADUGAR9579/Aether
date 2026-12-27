@@ -18,7 +18,6 @@ import pytest
 pytestmark = pytest.mark.e2e
 
 PAGES = [
-    "home",
     "activity",
     "tasks",
     "alerts",
@@ -898,31 +897,19 @@ def test_private_review_and_notice_controls(page, live_server, token):
     review.get_by_text("Review stopped and feedback removed.").wait_for()
 
 
-def test_saved_priorities_close_the_same_promise_as_memory(page, live_server, token):
+def test_activity_replaces_home(page, live_server, token):
+    page.add_init_script(f"localStorage.setItem('aether_token', '{token}')")
+    for url in (live_server, f"{live_server}/#/home"):
+        page.goto(url)
+        assert page.get_by_test_id("page-title").inner_text() == "Live Activity"
+        assert not page.locator('a[href="#/home"]').count()
+
+
+def test_tasks_manage_responsibilities_and_show_private_delivery(page, live_server, token):
     page.add_init_script(f"localStorage.setItem('aether_token', '{token}')")
     page.goto(f"{live_server}/#/tasks")
-    card = page.get_by_role("region", name="Saved priorities")
-    card.get_by_text("Send Sam the deck", exact=False).wait_for()
-    text = card.inner_text()
-    assert "Overdue since" in text
-    _scan(text, "saved priorities")
-    page.once("dialog", lambda dialog: dialog.accept())
-    card.get_by_role("button", name="Mark done").click()
-    card.get_by_text("No open priorities to show here.").wait_for()
-    card.get_by_role("link").click()
-    page.get_by_text("Claims and promises").wait_for()
-    assert page.get_by_test_id("memory-claim-commitment-2").count() == 0
-
-
-def test_home_reports_private_delivery_without_draft_text(page, live_server, token):
-    page.add_init_script(f"localStorage.setItem('aether_token', '{token}')")
-    page.goto(live_server)
-    page.get_by_text("Your day", exact=True).wait_for()
-    page.get_by_text("Prepared work delivered to all connected private chats.").wait_for()
-    assert "library" not in page.locator("body").inner_text()
-    _scan(page.locator("body").inner_text(), "Home with delivery")
-    page.get_by_role("button", name="Useful", exact=True).click()
-    page.get_by_text("No new work to review.", exact=False).wait_for()
+    page.get_by_text("Ongoing responsibilities", exact=True).wait_for()
+    assert not page.get_by_role("region", name="Saved priorities").count()
     page.get_by_role("button", name="Add responsibility").click()
     page.get_by_label("Responsibility 1").fill("Monitor the river crossing.")
     page.get_by_text("Private chats: Telegram, WhatsApp").wait_for()
@@ -936,7 +923,6 @@ def test_home_reports_private_delivery_without_draft_text(page, live_server, tok
     page.get_by_text("Responsibilities saved.").wait_for()
     page.reload()
     assert page.get_by_label("Public searches (optional)").first.input_value() == "river bulletin"
-    assert not page.get_by_role("combobox").count()
     assert page.get_by_label("Pause this responsibility").first.is_checked()
     assert (
         page.get_by_label("Public pages (optional)").first.input_value()
@@ -947,8 +933,11 @@ def test_home_reports_private_delivery_without_draft_text(page, live_server, tok
     page.on("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Clear responsibilities").click()
     page.get_by_text("Responsibilities cleared. Background mail checks are unchanged.").wait_for()
-    page.goto(f"{live_server}/#/tasks")
     page.get_by_text(
         "Prepared work delivered to all connected private chats.", exact=False
     ).first.wait_for()
     assert "library" not in page.locator("body").inner_text()
+    delivery = page.get_by_role("row").filter(has_text="Prepared work delivered")
+    useful = delivery.get_by_role("button", name="Useful", exact=True)
+    useful.click()
+    useful.wait_for(state="detached")

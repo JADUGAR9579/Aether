@@ -1,7 +1,7 @@
 // The work queue: scheduled actions and what the background worker finished.
 import { useEffect, useState } from "react";
 import { useData } from "../store.jsx";
-import Priorities from "../components/Priorities.jsx";
+import Responsibilities from "../components/Responsibilities.jsx";
 import WorkReview from "../components/WorkReview.jsx";
 import OngoingWork from "../components/OngoingWork.jsx";
 import ApprovalCard from "../components/ApprovalCard.jsx";
@@ -89,7 +89,6 @@ export default function TasksPage() {
         <Card><NoToken /></Card>
       ) : (
         <>
-          <Priorities onChange={() => setReview(n => n + 1)} />
           <WorkReview key={review} />
           <OngoingWork onChange={() => setReview(n => n + 1)} />
           {approvals.length > 0 && (
@@ -232,6 +231,7 @@ export default function TasksPage() {
               </table>
             )}
           </Card>
+          <Responsibilities />
         </>
       )}
     </div>

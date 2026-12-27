@@ -6878,7 +6878,7 @@ class AgentLoop:
                 "connected_apps": "Read permitted apps" if params["apps"] else "Do not read apps",
                 "public_searches": "\n".join(params.get("searches", [])) or "None",
                 "public_pages": "\n".join(params.get("pages", [])) or "None",
-                "delivery": "All enabled private owner chats, including future connections. Review and pause on Home.",
+                "delivery": "All enabled private owner chats, including future connections. Review and pause on Tasks.",
             }
         if tool.spec.id == "drafts.change":
             fields.pop("draft_id", None)

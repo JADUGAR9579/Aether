@@ -127,15 +127,13 @@ Notable changes to Aether are grouped by release. This project follows
 - An optional per-server `trusted_reads` list of exact tool revisions lets
   verified read-only actions run in owner chat. Changed definitions need review.
 
-- **Home** brings decisions, priorities and background status together without
-  adding web chat. Save ongoing responsibilities to have Aether check permitted
+- In **Tasks**, save ongoing responsibilities to have Aether check permitted
   Google apps and optional approved public searches, compare changing sources
   and deliver a draft or report with excerpts in private chats. Ask there to
   retrieve, revise, delete or use the shared draft. Review and delivery use
   existing authorization controls; feedback alone never sends anything.
 
-- Ask for a morning brief or open **Tasks → Saved priorities**. Review what
-  you owe separately from replies you’re waiting for and mark items done.
+- Ask for a morning brief and review open promises in **Memory & Context**.
   Waiting-reply checks run with background work; see
   [background work](docs/reference/configuration.md#proactive). Direct text
   requests now use an additional reasoning-model call to select relevant
@@ -200,6 +198,12 @@ Notable changes to Aether are grouped by release. This project follows
   after disconnecting. Disconnecting alone keeps saved history encrypted.
   The panel distinguishes queued, canceled, expired, refused and unconfirmed
   WhatsApp messages from confirmed delivery.
+
+### Changed
+
+- The panel opens on **Live Activity** instead of **Home**. Manage ongoing
+  responsibilities in **Tasks** and mark promises done in **Memory & Context**.
+  The **Saved priorities** card has been removed.
 
 ### Fixed
 

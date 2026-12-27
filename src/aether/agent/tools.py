@@ -2664,10 +2664,10 @@ def register_native_tools(
             await require_access()
             if not await directions.add_responsibility(Responsibility.model_validate(params)):
                 return ToolOutcome.refused(
-                    "That responsibility already exists or the list is full. Review Home."
+                    "That responsibility already exists or the list is full. Review Tasks."
                 )
             return ToolOutcome.confirmed(
-                "Saved the responsibility. It runs only when background checks are enabled and a private owner chat is connected. You can pause it on Home.",
+                "Saved the responsibility. It runs only when background checks are enabled and a private owner chat is connected. You can pause it on Tasks.",
                 saved=True,
             )
 

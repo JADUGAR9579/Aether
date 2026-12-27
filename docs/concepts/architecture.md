@@ -913,9 +913,8 @@ Separate database tests exercise the worker, restart, scope and approved edits.
 Ask “Give me my morning brief” for a synthesis of open obligations, replies
 owed to you, and relevant calendar and mail when available. “Use only saved
 tasks and promises” withholds external tools for that turn. Asking to write a draft here keeps changes to
-other apps off the table while allowing requested reads. **Tasks → Saved priorities**
-is an on-demand read of saved work, not an assertion that the inbox is clear.
-Use **Mark done** to close the local item without changing its source. Review
+other apps off the table while allowing requested reads. In **Memory & Context**,
+use **Mark done** to close the local item without changing its source. Review
 possible completion evidence in **Memory** before deciding.
 
 On a new direct text request, the configured reasoning model makes one extra

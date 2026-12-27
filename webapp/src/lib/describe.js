@@ -892,13 +892,3 @@ export function describeNotice(item) {
   if (item.queue_only) return "Listed here only. Separate alerts and reminders keep their own settings.";
   return "Not yet announced.";
 }
-
-
-export function describePriority(item) {
-  const label = plainText(item.plain) || "Saved commitment";
-  if (!item.due) return label;
-  const due = new Date(item.due);
-  if (Number.isNaN(due.getTime())) return label;
-  const stamp = due.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  return `${label} · ${item.overdue ? "Overdue since" : "Due"} ${stamp}`;
-}

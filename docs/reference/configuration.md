@@ -482,7 +482,7 @@ import use a passphrase.
 #### Ongoing responsibilities and private drafts
 
 1. Connect a private owner chat and the apps you want Aether to read. Check
-   **Home → Ongoing responsibilities** for the list of private chats. There is no
+   **Tasks → Ongoing responsibilities** for the list of private chats. There is no
    separate draft destination: **every** ready, enabled, bound owner chat
    (Telegram, Discord and WhatsApp) is a destination for new prepared work.
    Disable any unwanted messaging surface before enabling Background work.
@@ -492,7 +492,7 @@ import use a passphrase.
    responsibilities. Relevant content goes to your configured model. Routine mail
    drafts stay private; decisions can reach your connected owner chats. Turn
    off Background work to stop these checks. Keep Aether running.
-3. On **Home**, choose **Add responsibility**, describe the outcome and
+3. On **Tasks**, choose **Add responsibility**, describe the outcome and
    choose the sources. For example: “Watch for changes to upcoming project
    reviews. Compare invitations with new requests and prepare a reply if I
    need to bring anything.” Save with **Save responsibilities**. Up to eight
@@ -523,7 +523,7 @@ import use a passphrase.
    can create a Gmail draft directly on your request. Background mail
    preparation alone does not write to Gmail.
 
-**Home** and **Tasks** show delivery status, not a draft library. A separate
+**Tasks** shows delivery status, not a draft library. A separate
 approval may show what you are being asked to change or send. **Useful** and
 **Dismiss** are feedback, not approvals to send. If delivery was partial,
 ask for the saved draft in an originally bound private chat. A replacement
@@ -536,8 +536,8 @@ reassessment is not an alarm. Use a reminder for a hard deadline.
 #### Waiting replies and promises
 
 Background work includes a generic nudge (with `followups` and memory
-enrichment) about an undated reply still shown
-in **Tasks → Saved priorities**. It checks after 09:00 in the memory time
+enrichment) about an undated reply still open
+in **Memory & Context**. It checks after 09:00 in the memory time
 zone on the second calendar day after the item was saved. It requires a
 connected source, respects quiet hours and shares the worker’s budgets.
 There is at most one such check-in per local day, not a message per item.
