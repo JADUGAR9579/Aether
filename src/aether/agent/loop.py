@@ -146,6 +146,7 @@ from .apps_wizard import AppsWizard
 from .composer import compose_answer, deterministic_compose, unresolved
 from .config_wizard import ConfigWizard
 from .config_wizard import coerce_config_value as _coerce_config_value
+from .introduction import Progress, introduction
 from .leaks import LeakGuard, collect_internal_values, strip_values
 from .outcomes import (
     OUTCOME_SUMMARIES,
@@ -2154,6 +2155,8 @@ class AgentLoop:
                         use_origin(command_origin),
                         use_scope(message.scope, lambda m=message: self._current(m)),
                     ):
+                        if await self._personal_setup(message, record=record):
+                            continue
                         if await self._try_chat_command(message) or await self._try_explain_reply(
                             message
                         ):
@@ -2343,6 +2346,94 @@ class AgentLoop:
         await asyncio.sleep(0)
 
     # -- the deterministic chat vocabulary ---------------------------------------
+
+    async def _personal_setup(self, message, *, record=None, resume=False, offer=False):
+        """Only a verified owner in an unrestricted private profile chat reaches here."""
+        if message.surface not in ("telegram", "discord") or message.forwarded or not message.scope:
+            return False
+        text = message.text.strip().casefold()
+        start = resume or text in ("/setup", "/start")
+        if start:
+            self._wizard = self._apps_walk = self._profile_confirm = None
+        elif self._wizard or self._apps_walk or self._profile_confirm:
+            return False
+
+        async def send(reply):
+            refs = await self._surfaces.send_to_user(
+                reply, private_recall=True, only={message.surface}
+            )
+            if record:
+                await self._settle_inbound(
+                    [record], answered=bool(refs), refs=refs, reason="setup not delivered"
+                )
+            return refs.get(message.surface)
+
+        if not self._workspace:
+            if text == "/setup":
+                await send("I can't keep a profile while the workspace is off.")
+                return True
+            return False
+        try:
+            if offer:
+                marker = await self._workspace.setup_marker()
+                if not Progress.fresh(marker):
+                    return False
+                await require_access()
+                await self._workspace.advance_setup(marker, Progress().marker())
+                await send(
+                    "If you'd like, I can get to know how you work. Ask me to start your personal setup, or send /setup."
+                )
+                return True
+            step = await introduction(
+                self._workspace,
+                message,
+                self._planner,
+                timeout=min(15, self._config.agent.turn_timeout_seconds),
+                start=start,
+            )
+            if not step:
+                return False
+            marker, progress, additions, reply = step
+            replacement = progress.marker() if progress else ""
+
+            async def deliver():
+                ref = await send(reply)
+                if ref and progress and progress.until:
+                    progress.prompt_id = ref
+                    try:
+                        await require_access()
+                        await self._workspace.advance_setup(replacement, progress.marker())
+                    except (AccessChanged, WorkspaceWriteError):
+                        # Never repeat a delivered question or arm a stale one.
+                        log.warning("Personal setup paused after delivery.")
+
+            await require_access()
+            if additions and self.memory_access:
+                expected = message.memory_revision
+                async with self.memory_access.change(
+                    expected=expected, invalidate=True, profile=True
+                ) as conn:
+                    with at_revision(expected + 1):
+                        await self._workspace.advance_setup(
+                            marker, replacement, conn=conn, additions=additions
+                        )
+                updated = replace(message, memory_revision=expected + 1)
+                with (
+                    at_revision(expected + 1),
+                    use_scope(message.scope, lambda: self._current(updated)),
+                ):
+                    await deliver()
+                return True
+            await self._workspace.advance_setup(marker, replacement, additions=additions)
+            if reply:
+                await deliver()
+            return bool(reply)
+        except (AccessChanged, ValueError, WorkspaceWriteError):
+            if not offer:
+                await send(
+                    "I couldn't save that safely. Check /profile or send /setup to continue."
+                )
+            return True
 
     async def _try_chat_command(self, message: InboundMessage) -> bool:
         """Answer the deterministic vocabulary straight from the record or
@@ -3386,6 +3477,18 @@ class AgentLoop:
                 timeout=min(30.0, self._config.agent.turn_timeout_seconds),
             )
             await require_access()
+        if (
+            plan
+            and plan.resume_setup
+            and not resume
+            and messages
+            and not messages[0].reply_to_id
+            and not messages[0].attachments
+            and await self._personal_setup(
+                messages[0], resume=True, record=records[0] if records else None
+            )
+        ):
+            return True
         priorities = bool(plan and plan.context == "priorities")
         obligations = bool(plan and plan.context in {"priorities", "commitments"})
         pipeline_result: Any = read.result if read else None
@@ -4350,6 +4453,16 @@ class AgentLoop:
                     else:
                         trace["reply_blocked"] = True
                         log.info("proactive note blocked (turn %s, stale)", turn_ref)
+            if (
+                messages
+                and not resume
+                and not reply_was_fallback
+                and not parked
+                and not isinstance(outcome, Ask)
+                and not messages[0].reply_to_id
+                and trace.get("chat_refs", {}).get(messages[0].surface)
+            ):
+                await self._personal_setup(messages[0], offer=True)
             completed = True
             if (
                 messages

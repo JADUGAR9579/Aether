@@ -1504,7 +1504,7 @@ def register_native_tools(
         file = str(params.get("file", "")).strip().lower()
         if not file:
             return ToolOutcome.refused(
-                "workspace_read needs a file: identity, soul, agents, user, memory, research, bootstrap, or daily."
+                "workspace_read needs a file: identity, soul, agents, user, memory, research, or daily."
             )
         date_str = str(params.get("date", "")).strip() or None
         try:
@@ -1609,17 +1609,6 @@ def register_native_tools(
         if getattr(memory_control, "access", None):
             await memory_control.access.invalidate()
         return ToolOutcome.confirmed(f"{file}.md replaced.", file=file)
-
-    async def workspace_finish_bootstrap(params: dict[str, Any]) -> ToolOutcome:
-        try:
-            done = await workspace.finish_bootstrap()
-        except WorkspaceWriteError as exc:
-            return ToolOutcome.error(f"not finished — {exc}")
-        return (
-            ToolOutcome.confirmed("First-run setup marked complete.", finished=True)
-            if done
-            else ToolOutcome.empty("No first-run setup was pending.")
-        )
 
     def _new_spec(params: dict[str, Any]) -> AlertSpec:
         scope = str(params.get("scope") or "").strip().lower()
@@ -2340,12 +2329,11 @@ def register_native_tools(
                         "workspace_read",
                         "Read one file from Aether's human-editable Markdown "
                         "workspace: identity, soul, agents, user, memory, research, "
-                        "bootstrap (only present during first-run setup), or "
-                        "daily (today's working notes, or an older date).",
+                        "or daily (today's working notes, or an older date).",
                         {
                             "file": {
                                 "type": "string",
-                                "description": "identity | soul | agents | user | memory | research | bootstrap | daily",
+                                "description": "identity | soul | agents | user | memory | research | daily",
                             },
                             "date": {
                                 "type": "string",
@@ -2454,17 +2442,6 @@ def register_native_tools(
                         ["date", "entry_id"],
                     ),
                     workspace_promote,
-                ),
-                (
-                    _spec(
-                        "workspace_finish_bootstrap",
-                        "Mark first-run workspace setup complete, once "
-                        "you've introduced yourself and learned the user's "
-                        "basic preferences. Removes BOOTSTRAP.md.",
-                        {},
-                        [],
-                    ),
-                    workspace_finish_bootstrap,
                 ),
             ]
         )

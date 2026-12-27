@@ -2441,9 +2441,7 @@ async def test_system_prompt_carries_the_workspace_context(db) -> None:
     assert prompt.startswith(base)
     assert "[workspace]" in prompt
     assert "prefers concise notifications" in prompt
-    # the first-run BOOTSTRAP.md that ensure_scaffold() just created rides
-    # along too, so the agent actually sees the setup questions
-    assert "First-run setup" in prompt
+    assert "BOOTSTRAP.md" not in prompt
 
 
 async def test_system_prompt_is_unchanged_with_no_workspace_wired() -> None:

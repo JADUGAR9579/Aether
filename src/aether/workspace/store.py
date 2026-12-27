@@ -185,23 +185,9 @@ Keep this compact — if it's not likely to matter in a month, it probably
 belongs in daily memory instead.
 """
 
-_BOOTSTRAP_DEFAULT = """\
-# BOOTSTRAP.md
-
-This workspace hasn't been introduced to its user yet. Next time you are
-talking with them, weave a few light questions into the conversation —
-don't block on this or turn it into a form:
-
-1. What should they call you, and does the default identity (IDENTITY.md)
-   suit them, or would they like it changed?
-2. Anything about tone or style they want (SOUL.md)?
-3. Any standing preferences worth remembering now (USER.md)?
-
-Write what you learn with workspace_remember, change IDENTITY.md/SOUL.md
-through the control center if asked, then call workspace_finish_bootstrap.
-If they ask you to just get on with a task first, do the task — this can
-wait for a natural opening.
-"""
+# Older copies contain instructions to a model. Only the chat handler should
+# see this row, which now also holds an unfinished private introduction.
+_BOOTSTRAP_DEFAULT = "# BOOTSTRAP.md\nPersonal setup is available in chat.\n"
 
 _DEFAULTS = {
     "IDENTITY.md": _IDENTITY_DEFAULT,
@@ -211,8 +197,7 @@ _DEFAULTS = {
     "MEMORY.md": _MEMORY_DEFAULT,
 }
 
-# context_block() order: IDENTITY -> SOUL -> AGENTS -> USER -> MEMORY, then
-# BOOTSTRAP.md if first-run setup is still pending
+# context_block() order outside of scoped recall
 _CONTEXT_FILES = [
     ("IDENTITY.md", "Identity"),
     ("SOUL.md", "Soul"),
@@ -443,6 +428,7 @@ class Workspace:
     def __init__(self, pool: asyncpg.Pool, *, cipher: Cipher) -> None:
         self._pool = pool
         self._cipher = cipher
+        self._setup_closed = False
 
     # -- lifecycle --------------------------------------------------------
 
@@ -572,6 +558,63 @@ class Workspace:
             await self._delete("BOOTSTRAP.md")
         return existed
 
+    async def setup_marker(self) -> str:
+        """Empty means finished. Old Markdown means not yet offered."""
+        # After completion, ordinary turns need no setup queries. Explicit setup
+        # and imports reopen the marker through _put on this workspace.
+        if self._setup_closed:
+            return ""
+        marker = await self._read_name("BOOTSTRAP.md")
+        self._setup_closed = not marker
+        return marker
+
+    async def advance_setup(
+        self, expected: str, replacement: str, *, conn=None, additions: tuple[str, ...] = ()
+    ) -> None:
+        """Compare and swap under the workspace lock. When saving, share the
+        profile revision transaction so a stale answer cannot partially apply."""
+        async with (
+            workspace_transaction(self._pool)
+            if conn is None
+            else contextlib.nullcontext(conn) as tx
+        ):
+            if await self._read_name("BOOTSTRAP.md", conn=tx) != expected:
+                raise AccessChanged
+            if additions:
+                content = await self._user_for_review(conn=tx)
+                keys = {
+                    profile_key(e.text)
+                    for e in parse_entries(content)
+                    if e.status in ("active", "confirmed")
+                }
+                lines = []
+                for text in additions:
+                    check_profile(text)
+                    key = profile_key(text)
+                    if not key or key in keys:
+                        raise AccessChanged
+                    keys.add(key)
+                    lines.append(
+                        _format_entry(
+                            text,
+                            entry_id=_new_id(),
+                            source="user",
+                            at=_now_iso(),
+                            status="confirmed",
+                        )
+                    )
+                # Put the complete new defaults first even in a large profile.
+                body = content.splitlines()
+                if "## Profile" not in body:
+                    body[:0] = ["## Profile", ""]
+                start = body.index("## Profile") + 1
+                body[start:start] = lines
+                await self._put("USER.md", "\n".join(body) + "\n", conn=tx)
+            if replacement:
+                await self._put("BOOTSTRAP.md", replacement, conn=tx)
+            else:
+                await delete_workspace_file(tx, self._token("BOOTSTRAP.md"))
+
     def today(self) -> str:
         return datetime.now(UTC).date().isoformat()
 
@@ -583,6 +626,8 @@ class Workspace:
         identity/soul/agents/user/memory/research/bootstrap/daily; `daily` needs
         `date_str` (YYYY-MM-DD), defaulting to today."""
         name = self.resolve_name(file, date_str)
+        if name == "BOOTSTRAP.md":
+            return _BOOTSTRAP_DEFAULT if await self.needs_bootstrap() else ""
         if name == "USER.md" and in_model_context():
             return _drop_pending(await self._user_for_review())
         return await self._read_name(name) if name is not None else ""
@@ -593,8 +638,7 @@ class Workspace:
 
     async def context_block(self) -> str:
         """IDENTITY -> SOUL -> AGENTS -> USER -> MEMORY, provenance
-        stripped, bounded to a compact budget — plus BOOTSTRAP.md while
-        first-run setup is still pending. A missing or malformed file
+        stripped, bounded to a compact budget. A missing or malformed file
         contributes nothing rather than breaking the turn."""
         sections: list[str] = []
         used = 0
@@ -633,9 +677,6 @@ class Workspace:
                 break
             sections.append(block)
             used += len(block)
-        bootstrap = (await self._read_name("BOOTSTRAP.md")).strip()
-        if bootstrap:
-            sections.append(f"## First-run setup (BOOTSTRAP.md)\n{bootstrap}")
         if not sections:
             return ""
         return "[workspace]\n" + "\n\n".join(sections)
@@ -964,7 +1005,7 @@ class Workspace:
 
     async def search(self, query: str, limit: int = 10) -> list[WorkspaceHit]:
         """Deterministic fuzzy keyword search across every workspace file —
-        the fixed five, BOOTSTRAP.md if present, and daily notes (most
+        excluding private setup, plus daily notes (most
         recent first, capped so an old workspace can't make every search
         slow)."""
         query = query.strip().lower()
@@ -972,6 +1013,8 @@ class Workspace:
             return []
         scored: list[tuple[float, WorkspaceHit]] = []
         for name in await self._names():
+            if name == "BOOTSTRAP.md":
+                continue
             content = (
                 _drop_pending(await self._user_for_review())
                 if name == "USER.md" and in_model_context()
@@ -1067,6 +1110,8 @@ class Workspace:
         """Upsert one file. Raises WorkspaceWriteError when the database
         refuses — never silently drops a write."""
         try:
+            if name == "BOOTSTRAP.md":
+                self._setup_closed = False
             await upsert_workspace_file(
                 self._pool,
                 self._cipher,

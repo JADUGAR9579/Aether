@@ -518,6 +518,35 @@ or the meaning of a number.
 `src/aether/workspace/` is a separate, smaller Markdown layer for identity, tone,
 preferences, and curated memory. It is not the event store.
 
+**Personal introduction.** The private chat loop owns [setup](../quickstart.md#your-first-conversation),
+not a model tool. Old pending `BOOTSTRAP.md` rows count as unoffered. The encrypted
+row now tracks progress, skips, conversation binding, memory revision and expiry;
+it is never part of model context or search. A delivered question is armed by its
+receipt. A missing row means finished or declined. Only an explicit restart can
+reopen it. A paused introduction uses the ordinary request planner to recognize a
+request to resume. No background job revisits it.
+
+During first contact or an active question, one bounded, tool-free reasoning call
+interprets the current text and proposes conversational wording. It sees the
+missing field names, not inbox data or past messages. A task still goes through
+normal planning and authorization. Direct answers must be exact spans of the
+owner's message, pass the profile checks and fill missing fields. Misinterpretation
+is possible; check **Memory & Context**. Progress and new entries commit together
+under the workspace lock and profile revision guard. Replies and setup answers
+handled at ingress bypass ordinary event and transcript storage. No app connection,
+permission, schedule or memory setting changes as a result.
+
+[Dots](https://developers.openai.com/codex/dots/getting-started) and
+[Duet](https://support.claude.com/en/articles/17631495-getting-started-with-claude-duet)
+inspired the task-first introduction and reuse of existing preferences. Aether
+doesn't scan connected apps to build the profile.
+
+To try a synthetic conversation with Gemini, export `GEMINI_API_KEY` (optionally
+`G1` through `G4`). Create a fresh `aether_scratch_intro_live` database, run
+`python tests/eval_introduction.py`, then drop that scratch database even on failure.
+Use a new scratch database for `--alternate`. Only the model is remote. This check
+uses fake delivery and a new loop for every message, not a real messaging account.
+
 **Correcting standing knowledge.** Open Memory & Context to see profile entries,
 suggestions and recent claims with their available source descriptions. Edit or
 remove an entry, dismiss a suggestion, or correct a claim in your own words.

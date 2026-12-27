@@ -81,6 +81,28 @@ Send `/status` in your connected Telegram or Discord chat to check the agent.
 Then [connect your first app](#first-connectors). For saved answers, generated
 files, and release updates, see the [wizard guide](start/setup-wizard.md).
 
+## Your first conversation
+
+Say hello in your private Telegram or Discord chat. Aether asks what to call you,
+what you work on or want help with, and how you like replies. Answer in your own
+words, one question at a time or all together. For example:
+
+> Call me Jules. I run a bookshop and need help with supplier follow-ups.
+> Keep replies short.
+
+Direct answers become profile defaults right away, not permissions or scheduled
+work. Check them with `/profile`, or edit and remove them in **Memory & Context**.
+Setup uses your configured reasoning model, which may be hosted remotely. Don't
+share credentials. Unconfirmed suggestions stay separate.
+
+Need something first? Ask for it. Aether answers first and offers setup once.
+You can ask to skip a question, stop altogether or pick this up another time.
+Changing the subject or leaving a question unanswered for 15 minutes pauses the
+conversation without reminders. Ask to resume personal setup or send `/setup`.
+Pausing or stopping doesn't erase answers already saved. Setup requires the
+workspace and unrestricted memory. It doesn't run in forwarded messages or
+WhatsApp's isolated chat.
+
 ## Manual setup
 
 The following commands use a Linux or macOS shell.

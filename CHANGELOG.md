@@ -8,6 +8,12 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Existing installations with unfinished workspace setup get a one-time
+  introduction in the next eligible private Telegram or Discord conversation.
+  Finished workspaces stay finished. No migration or new setting is needed.
+  Your reasoning model interprets setup replies; direct answers become profile
+  defaults immediately. Review or remove them in **Memory & Context**.
+
 - **Background work now includes mail preparation and waiting-reply checks.**
   If already enabled, eligible mail can reach your configured model even
   without ongoing responsibilities. Review connected accounts and private chats
@@ -72,6 +78,11 @@ Notable changes to Aether are grouped by release. This project follows
   No new environment variables are required.
 
 ### Added
+
+- [Personal introductions](docs/quickstart.md#your-first-conversation) let you
+  tell Aether what to call you, what you need help with and how you prefer
+  replies. Start with a task, skip questions, pause, stop or resume with
+  `/setup`. Aether keeps your progress across restarts without reminders.
 
 - Connected web searches run without a daily Aether limit. Ongoing public
   research can refine topics with public terms. Weekly findings are searchable
