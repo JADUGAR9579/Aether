@@ -522,7 +522,7 @@ class MemoryControl:
                 self._cipher.blind_token("evidence.exchange", key + exchange),
             )
             await conn.execute(
-                "DELETE FROM chat_messages WHERE scope_token=$1 AND exchange_token=$2 AND direction='in'",
+                "DELETE FROM chat_messages WHERE scope_token=$1 AND exchange_token=$2",
                 scope_token,
                 self._cipher.blind_token("chat.exchange", key + exchange),
             )

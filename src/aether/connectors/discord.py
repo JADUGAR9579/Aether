@@ -284,6 +284,7 @@ class DiscordConnector(MessagingConnector):
                 chat_ref=chat_ref,
                 actor_id=message.author.id,
                 message_id=str(message.id),
+                sent_at=getattr(message, "created_at", None),
                 forwarded=bool(getattr(message, "message_snapshots", None)),
                 # fetching the answered text costs an extra API round-trip —
                 # the id alone links a later "why?" back to its trace

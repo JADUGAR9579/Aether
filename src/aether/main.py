@@ -826,6 +826,8 @@ def create_app(
             workspace=workspace,
             vectors=vectors,
             pipeline=query_pipeline,
+            transcript=chat_history,
+            timezone=config.memory.default_timezone,
             web=web_tools,
             media=media_store,
             providers=providers,

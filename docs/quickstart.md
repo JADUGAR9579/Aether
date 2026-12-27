@@ -103,6 +103,21 @@ Pausing or stopping doesn't erase answers already saved. Setup requires the
 workspace and unrestricted memory. It doesn't run in forwarded messages or
 WhatsApp's isolated chat.
 
+## Finding a past conversation
+
+In your private Telegram or Discord chat, ask “What did we decide about hosting
+last week?”, “What command did you give me for the database?” or “What were we
+talking about on December 15 between 6 and 7 PM?” Ask for the time if you need
+it. For older messages the time may be when Aether recorded the message.
+
+Each week runs from Monday through Sunday in your configured time zone.
+Changing weeks doesn't clear your chat or require a new conversation. Aether
+keeps a few recent exchanges in context and can look up older excerpts from
+that same verified chat when needed. It doesn't send a whole week to the model.
+Results are limited; narrow the date or topic for a busy period. Search works
+without embeddings. Your [memory choices](reference/configuration.md#owner-memory-choices)
+still apply. WhatsApp uses its own separate history.
+
 ## Manual setup
 
 The following commands use a Linux or macOS shell.

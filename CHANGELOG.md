@@ -8,6 +8,11 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Startup indexes existing chat times and exchange links. No setup, transcript
+  rewrite or new service is needed. Check `memory.default_timezone` for local
+  week boundaries. With history enabled, older eligible messages and linked
+  replies in the same private chat can now reach your configured model on demand.
+
 - Reinstall Aether to update the bundled WhatsApp bridge before quoting
   messages and files. No database migration or new setting is needed.
 
@@ -81,6 +86,11 @@ Notable changes to Aether are grouped by release. This project follows
   No new environment variables are required.
 
 ### Added
+
+- [Conversation search](docs/quickstart.md#finding-a-past-conversation) finds
+  past messages and replies by topic, date or time in your private Telegram or
+  Discord chat. Monday starts a new week without interrupting follow-ups.
+  Ordinary turns use a small rolling window rather than an entire session.
 
 - Reply to a message or file in a private Telegram or WhatsApp chat to ask
   about it or say “follow this”. Aether identifies who sent the quote when
@@ -178,6 +188,9 @@ Notable changes to Aether are grouped by release. This project follows
   WhatsApp messages from confirmed delivery.
 
 ### Fixed
+
+- Forgetting a message with a verified exchange link now removes its linked
+  reply from the transcript too, so it cannot repeat the forgotten message.
 
 - Background feed messages now get the same relevance check across chats,
   including explicit sends and questions. Aether removes internal source tags,

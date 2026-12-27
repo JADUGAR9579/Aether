@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any, Literal, Protocol
 
 from ..authz.approvals import EXPIRED, PENDING
@@ -128,6 +129,7 @@ class InboundMessage:
     reply_file: Attachment | None = field(default=None, repr=False)
     reply_file_context: str = field(default="", repr=False)
     unavailable: Literal["", "message", "file"] = ""
+    sent_at: datetime | None = None
 
 
 InboundHandler = Callable[[InboundMessage], Awaitable[None]]

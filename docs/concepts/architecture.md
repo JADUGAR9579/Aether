@@ -375,6 +375,40 @@ binding start with fresh conversation context. Do not downgrade to an older
 reader that ignores these boundaries. Isolation does not erase stored records,
 undo completed actions or retract data already sent to a provider.
 
+#### Weekly conversation sessions
+
+The ordinary owner chat path groups eligible `chat_messages` by the Monday
+of their local calendar week (`memory.default_timezone`). This is a logical
+view, not an expiry policy. Changing the time zone changes the grouping.
+Incoming Telegram and Discord rows use the platform send time when available;
+older rows and outgoing replies use recording time. There is no weekly job,
+summary, duplicate transcript or model call at the boundary.
+
+The recent window crosses weeks: up to four exchanges (one for a greeting),
+eight messages and roughly 6,000 characters, reduced when other inputs need
+space. A long last exchange is excerpted. The current request and explicit
+quote stay separate. Automatic memory retrieval, the optional scoped work
+allocator and the separate WhatsApp path keep their own rules.
+
+On an owner turn, `memory_search` accepts `source` (`auto`, `memory` or
+`conversation`). Automatic lookup routes chat questions to the transcript and
+can fall back to it after a general memory miss. Explicit chat filters never
+fall back to unrestricted results. Supply a topic, a double-quoted phrase,
+or just `start` or `end`. Date bounds include both calendar days; timestamp
+ranges include the start and exclude the end. Offset-free times are local.
+“Last week” means the previous Monday through Sunday, not a rolling seven days.
+
+`chat/ws.py` streams time-filtered rows in batches within the verified chat.
+`chat/search.py` ranks by term matches, exact wording and, when available,
+semantic matches to already indexed incoming messages. Replies are searched
+locally by wording, not sent to an embedding service. Chronological and date-only
+lookups can stop early; undated topic searches may scan the entire scoped archive.
+Results include up to five matching exchanges by default (maximum ten), with
+one linked counterpart inside the same window, in about 4,000 characters.
+An orphaned reply is not a search result. Excerpts are references, not permission
+to act or confirmation of a current fact. Forgetting a verified exchange removes
+both sides from the transcript. Older unbound history remains excluded.
+
 #### Query-time retrieval
 
 Retrieval is one pipeline, controlled by `memory.query_pipeline`. It is **on by

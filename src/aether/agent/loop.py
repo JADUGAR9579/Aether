@@ -40,6 +40,7 @@ from ..alerts.engine import AlertEngine
 from ..authz.approvals import APPROVED, DENIED, Approval, Approvals, record_steps, write_binding
 from ..authz.audit import AuditLog, params_digest, verification_text
 from ..authz.policy import Decision, Policy, Ruling, params_blob
+from ..chat.search import align_chat_search
 from ..config import TOOL_ROUTES, AppConfig, PollTool, ToolRoute, is_legacy_composio_server
 from ..config_store import ConfigManager
 from ..config_store import actions_word as _actions_word
@@ -218,6 +219,8 @@ _MAX_HISTORY_CHARS = 12_000
 # is offered to each turn as conversation memory. The window above trims it
 # oldest-first under pressure — events and the fresh inbound always survive.
 _TRANSCRIPT_MESSAGES = 20
+_DIALOGUE_CHARS = 6000
+_DIALOGUE_EXCHANGES = 4
 
 # Telegram's own "typing…" marker fades after ~5 seconds, so a turn that
 # runs longer refreshes it at this cadence — one fire at turn start would
@@ -2304,6 +2307,7 @@ class AgentLoop:
                                 "in",
                                 message.text,
                                 exchange=message.message_id.strip(),
+                                **({"at": message.sent_at} if message.sent_at else {}),
                             )
                     except Exception:
                         log.exception("transcript write failed for inbound %s", message.surface)
@@ -3631,7 +3635,14 @@ class AgentLoop:
                     ),
                 )
             )
-            ctx.events = [e for e in ctx.events if visible_event(e)]
+            # Don't silently replay weeks of chat as memorable events alongside
+            # the dialogue window. The retrieval pipeline can still find them.
+            ctx.events = [
+                e
+                for e in ctx.events
+                if visible_event(e)
+                and not (messages and self._transcript and e.kind == "chat_message")
+            ]
             await require_access()
             history: list[Message] = []
             # every meaningful question pulls its own related memories in —
@@ -3682,6 +3693,14 @@ class AgentLoop:
                     recalled = pipeline_result.packed.trace
                     if pipeline_result.block:
                         recall_lines = [pipeline_result.block]
+                        if (
+                            messages
+                            and self._transcript
+                            and pipeline_result.packed.gate == "no_relevant_memory"
+                        ):
+                            recall_lines = [
+                                "No automatic memory match. For past dialogue, search this conversation before concluding it is missing."
+                            ]
             elif messages and not private_chat:
                 recalled, recall_lines = await self._recall_related(
                     messages, ctx, observations, recall_embed
@@ -3707,8 +3726,6 @@ class AgentLoop:
                         history.append(Message.user(f"[{label}] {question}"))
                         if answer:
                             history.append(Message.assistant(answer))
-                elif not read:
-                    history.extend(await self._transcript_messages(messages))
             else:
                 # a proactive turn reads the past as closed: the earlier
                 # messages already had their turn, and a reply that answers
@@ -3744,7 +3761,19 @@ class AgentLoop:
                         "and no messaging call. Never announce that nothing is needed."
                     )
                 )
-            history = _window_history(history, keep_head=1 if context_block or read and head else 0)
+            # Trim pinned context and triggers first. The soft budget may
+            # expand by one short exchange, never drop half of a follow-up.
+            history = _window_history(history, keep_head=1 if head else 0)
+            if messages and not private_chat and not read:
+                dialogue_at = 1 if head else 0
+                available = _MAX_HISTORY_CHARS - sum(len(m.text) for m in history)
+                dialogue = await self._transcript_messages(
+                    messages,
+                    room=max(1000, available),
+                    slots=min(8, _MAX_HISTORY_MESSAGES - len(history)),
+                    packed="\n".join(recall_lines),
+                )
+                history[dialogue_at:dialogue_at] = dialogue
             calls: list[dict[str, Any]] = []  # filled by _execute as the turn runs
         else:
             # a retry continues the tool loop's own history — the context,
@@ -4065,6 +4094,14 @@ class AgentLoop:
                         ):
                             raise FieldError("result_cursor", "Use the cursor from this read.")
                         cursors[call.id] = cursor
+                    if (
+                        tool.spec.id == "memory.search"
+                        and messages
+                        and not (private_chat or read or messages[0].forwarded)
+                    ):
+                        arguments = align_chat_search(
+                            arguments, messages[0].text, zone(self._config.memory.default_timezone)
+                        )
                     ready = await self._tools.prepare(tool, arguments)
                     child = ready.references.get("tool")
                     if child and offered.get(child) is not self._tools.resolve(child):
@@ -5345,8 +5382,15 @@ class AgentLoop:
             trace.append({"id": event_id, "source": source, "kind": kind, "line": line[:200]})
         return trace, lines
 
-    async def _transcript_messages(self, current: list[InboundMessage]) -> list[Message]:
-        """The recent cross-surface dialogue as user/assistant messages —
+    async def _transcript_messages(
+        self,
+        current: list[InboundMessage],
+        *,
+        room: int = _DIALOGUE_CHARS,
+        slots: int = 8,
+        packed: str = "",
+    ) -> list[Message]:
+        """Recent dialogue in this verified conversation as user/assistant messages —
         the turn's conversation memory. Rows echoing this turn's own inbound
         are dropped: they get the richer [message from …] line below. A
         missing or broken transcript costs the turn nothing."""
@@ -5357,16 +5401,51 @@ class AgentLoop:
         except Exception:
             log.exception("transcript read failed — continuing without it")
             return []
-        fresh = {m.text for m in current}
-        out: list[Message] = []
+        ids = {m.message_id for m in current if m.message_id}
+        fresh = {m.text.strip() for m in current}
+        # Walk back in exchange units. Midnight on Monday is not a reset.
+        groups: list[list[Message]] = []
+        previous = None
         for row in rows:
             text = row.get("text", "").strip()
-            if not text:
+            exchange = row.get("exchange")
+            incoming = row["direction"] == "in"
+            if not text or exchange in ids or (not exchange and incoming and text in fresh):
                 continue
-            if row["direction"] == "out":
-                out.append(Message.assistant(text))
-            elif text not in fresh:
-                out.append(Message.user(f"[{row.get('surface', '?')}] {text}"))
+            if incoming and len(text) >= 32 and text in packed:
+                text = "[Earlier message included in related memory.]"
+            if not groups or exchange != previous or (not exchange and incoming):
+                groups.append([])
+            previous = exchange
+            groups[-1].append(
+                Message.user(f"[{row.get('surface', '?')}] {text}")
+                if incoming
+                else Message.assistant(text)
+            )
+        brief = all(
+            re.fullmatch(r"(?:hi|hey|hello|thanks|thank you)[.! ]*", text, re.I) for text in fresh
+        )
+        room = min(room, _DIALOGUE_CHARS)
+        out: list[Message] = []
+        for group in reversed(groups[-(1 if brief else _DIALOGUE_EXCHANGES) :]):
+            if len(group) + len(out) > slots:
+                break
+            cost = sum(len(m.text) for m in group)
+            if cost > room:
+                if not out:
+                    # Keep both sides of a long follow-up, visibly excerpted.
+                    allowance = room // len(group)
+                    for msg in group:
+                        text = msg.text
+                        if len(text) > allowance:
+                            half = (allowance - 3) // 2
+                            text = text[:half] + " … " + text[-half:]
+                        out.append(
+                            Message.user(text) if msg.role == "user" else Message.assistant(text)
+                        )
+                break
+            out[:0] = group
+            room -= cost
         return out
 
     def _format_context(self, ctx: Any, attention: str = "") -> str:
@@ -5803,6 +5882,17 @@ class AgentLoop:
             }
         )
 
+        if (
+            call.name in ("memory_search", "memory__search", "memory.search")
+            and result.outcome
+            and result.outcome.observations
+        ):
+            trace[-1].update(
+                result="Conversation search finished.",
+                message="Conversation search finished.",
+                params={},
+                data={},
+            )
         if call.name in _WORK_TOOLS:
             trace[-1].update(params={}, plain=describe_call(call.name, {}), data={})
             if result.status == "ok":

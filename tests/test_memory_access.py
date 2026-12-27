@@ -276,6 +276,8 @@ async def test_forget_targets_one_exchange_even_when_text_repeats(db):
             )
             ids.append(result.event_id)
             await history.append("telegram", "in", "same text", exchange=exchange)
+            if exchange == "first":
+                await history.append("telegram", "out", "reply to forget", exchange=exchange)
         assert await world.control.forget_event(ids[0])
         rows = await history.recent(scoped=True)
         assert len(rows) == 1 and rows[0]["text"] == "same text"

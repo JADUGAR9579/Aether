@@ -26,13 +26,23 @@ from ..alerts.sources import manifest
 from ..alerts.spec import STYLES, AlertSpec
 from ..authz.audit import verification_text
 from ..authz.policy import MCP_WARNING
+from ..chat.search import TranscriptQuery, conversation_intent
 from ..config import ToolsConfig
 from ..connectors.base import Attachment
 from ..connectors.registry import RegisteredTool, ToolRegistry
 from ..llm.types import ImageBlock, Message, WireSpec, with_plain_param
+from ..memory.timewindow import zone
 from ..message_catalog import render as render_message
 from ..origin import OriginKind, current_origin
-from ..scope import in_model_context, require_access, scope_key, visible_event, visible_record
+from ..scope import (
+    AccessChanged,
+    current_scope,
+    in_model_context,
+    require_access,
+    scope_key,
+    visible_event,
+    visible_record,
+)
 from ..tools.manifest import manifest_for, manifests
 from ..tools.model import MAX_SUMMARY, FieldError, PreparedCall, ToolSpec, digest
 from ..tools.result import ToolOutcome, is_queued
@@ -957,6 +967,8 @@ def register_native_tools(
     workspace: Any = None,
     vectors: Any = None,
     pipeline: Any = None,
+    transcript: Any = None,
+    timezone: str = "UTC",
     web: Any = None,
     media: Any = None,
     whatsapp: Any = None,
@@ -1191,19 +1203,68 @@ def register_native_tools(
                 # the pre-vector read-back: the payload's text preview
                 return f"{p.get('filename')}:\n" + str(p.get("text", ""))
             return json.dumps(event.payload, default=str, ensure_ascii=False)
-        if not query:
-            return ToolOutcome.refused("memory_search needs a query.")
         if whatsapp is not None and query.casefold().startswith("whatsapp:"):
             return ToolOutcome.empty("No matching memories.")
         from ..memory.recall import current_read
 
-        if read := current_read():
+        read = current_read()
+        origin = current_origin()
+        scope = current_scope()
+        source = params.get("source", "auto")
+        explicit = source == "conversation" or params.get("start") or params.get("end")
+        # A background job, forwarded message or specialized scoped allocator
+        # must never acquire a new path to a private transcript.
+        can_search = (
+            transcript is not None
+            and scope
+            and scope.surface != "whatsapp"
+            and origin.kind == OriginKind.OWNER_MESSAGE
+            and not read
+        )
+        if explicit and not can_search:
+            return ToolOutcome.unavailable("Conversation search isn't available here.")
+        if read:
             result = await read.read(query, search=True, limit=limit)
             # A supplemental lookup may deduplicate records already visible
             # in this turn. Its abstention applies only to that search.
             if result.needs_abstain or not result.block:
                 return ToolOutcome.empty("No additional matching records from this search.")
             return result.block
+        if source == "memory" or not can_search:
+            return await general_search(query, limit)
+        search = TranscriptQuery.parse(params, zone(timezone))
+        # Respect explicit filters. Never turn a dated miss into an unbounded
+        # lookup or return a document as if it were something the owner said.
+        only_chat = explicit or conversation_intent(query)
+        if not only_chat:
+            general = await general_search(query, limit)
+            if isinstance(general, str) and general != "No matching memories.":
+                return general
+        semantic = {}
+        if (
+            search.terms
+            and not search.phrase
+            and search.speaker != "out"
+            and vectors is not None
+            and vectors.enabled
+        ):
+            try:
+                hits = await vectors.search(search.topic, limit=30, min_similarity=0.5)
+                semantic = {hit.text: hit.score for hit in hits if hit.kind == "chat_message"}
+            except AccessChanged:
+                raise
+            except Exception:
+                log.warning("Searching conversation by words only.")
+        block = await transcript.search(
+            search, exclude=set(origin.reference.get("message_ids", [])), semantic=semantic
+        )
+        if block:
+            return ToolOutcome("ok", block, observations=(block,))
+        return ToolOutcome.empty(
+            "No matching messages in this conversation." if only_chat else "No matching memories."
+        )
+
+    async def general_search(query: str, limit: int) -> str | ToolOutcome:
         # the routed pipeline first: lexical + optional vector, fused and
         # gated, with the explicit "no matching memories" abstain. It works
         # even when the embedding layer is down — never a silent no-op.
@@ -1368,10 +1429,17 @@ def register_native_tools(
 
     async def prepare_search(ready: PreparedCall) -> None:
         args = ready.arguments
+        dates = args.get("start") or args.get("end")
+        if dates and args.get("source") == "memory":
+            raise FieldError("source", "Date filters apply only to conversation search.")
         if "event_id" in args:
+            if dates or args.get("source") == "conversation":
+                raise FieldError("event_id", "Open a document separately from conversation search.")
             if args["event_id"] <= 0:
                 raise FieldError("event_id", "Provide a valid event number.")
             ready.references["event_id"] = str(args["event_id"])
+        elif dates:
+            TranscriptQuery.parse(args, zone(timezone))
         elif not args.get("query", "").strip():
             raise FieldError("query", "memory_search needs a query.")
 
@@ -1850,13 +1918,29 @@ def register_native_tools(
         (
             _spec(
                 "memory_search",
-                "Search Aether's cross-app memory for past events, messages, "
-                "screen captures, shared documents, and notes. Semantic — "
-                "describe the topic, don't just repeat keywords. A hit from a "
-                "document carries its bracketed id; pass that id as event_id "
-                "to re-read the whole stored document, page by page.",
+                "Search missing information in memories, documents, or past conversations. "
+                "For what either of us said, use conversation and describe the topic naturally. "
+                "Keep speaker, first/latest and relative dates like 'last week' in query. "
+                "For specific dates or hours pass start/end; omit query for a time-only search. "
+                "Use event_id alone to reopen a document.",
                 {
-                    "query": {"type": "string", "description": "what to look for"},
+                    "query": {
+                        "type": "string",
+                        "description": "topic or question; double-quote exact words",
+                    },
+                    "source": {
+                        "type": "string",
+                        "enum": ["auto", "conversation", "memory"],
+                        "description": "default auto; conversation searches this chat across weeks",
+                    },
+                    "start": {
+                        "type": "string",
+                        "description": "chat only: inclusive local date or ISO timestamp",
+                    },
+                    "end": {
+                        "type": "string",
+                        "description": "chat only: inclusive local date or exclusive ISO timestamp",
+                    },
                     "limit": {"type": "integer", "description": "max results (default 5)"},
                     "event_id": {
                         "type": "integer",
@@ -2729,7 +2813,6 @@ def register_native_tools(
         from ..memory import delegation, handoffs, methods, outputs
         from ..memory.access import revision
         from ..memory.work import WorkChange
-        from ..scope import AccessChanged, current_scope
 
         def work_home():
             scope = current_scope()

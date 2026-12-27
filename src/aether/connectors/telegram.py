@@ -253,6 +253,7 @@ class TelegramConnector(MessagingConnector):
                 reply_to_text=reply_to_text,
                 attachments=tuple(attachments),
                 message_id=str(message_id),
+                sent_at=getattr(message, "date", None),
                 forwarded=bool(getattr(message, "forward_origin", None)),
             )
         )
