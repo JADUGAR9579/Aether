@@ -117,7 +117,9 @@ type transfer struct {
 
 func (b *bridge) fetch(q query) error {
 	s := b.stream
-	if !b.allows(b.current, q.Account, q.ChatType, q.Chat) || q.Offset < 0 {
+	// Self chat remains excluded from history and general conversation access.
+	self := q.ChatType == "self" && b.mode == "personal" && b.scope != nil && b.scope.Owner == b.account && q.Chat == b.account && q.Account == b.account
+	if (!self && !b.allows(b.current, q.Account, q.ChatType, q.Chat)) || q.Offset < 0 {
 		return invalid
 	}
 	raw, err := base64.RawStdEncoding.DecodeString(q.Ref)

@@ -255,6 +255,42 @@ class AttachmentProcessor:
             return await self._video(attachment, message)
         return await self._doc(attachment, message)
 
+    async def read_quote(self, attachment: Attachment, surface: str, *, retained_only: bool) -> str:
+        """Read the referenced bytes for this turn, not as a new memory event."""
+        await require_access()
+        data, name = attachment.data, attachment.filename
+        if not data or len(data) > MAX_ATTACHMENT_BYTES:
+            return ""
+        if surface == "whatsapp":
+            # Keep private bytes out of the shared store and use the same confined
+            # readers as WhatsApp history. Never trust a sender-supplied MIME.
+            text = await self.describe_scoped(
+                data, attachment.media_type, name, False, lambda: None
+            )
+            kept = None
+        else:
+            if retained_only:
+                kept = self._media and await self._media.matching_upload(data, surface)
+                if not kept:
+                    return ""
+                attachment = Attachment.from_record(kept)
+                data, name = attachment.data, attachment.filename
+            else:
+                kept = await self._keep(attachment, surface)
+            if attachment.kind == "doc":
+                text = extract_doc_text(name, attachment.media_type, data)
+            else:
+                mime = {
+                    "image": _image_media_type(attachment),
+                    "video": _video_media_type(attachment, kept),
+                    "audio": _audio_media_type(attachment, kept),
+                }[attachment.kind]
+                text = await self._describe_media(data, mime, lambda: None)
+        if not text.strip():
+            return ""
+        ref = f" (media id {kept.media_id})" if kept else ""
+        return f"{name}{ref}:\n{text[:DOC_TEXT_CAP]}"
+
     async def describe_scoped(self, data, mime, name, imported, check):
         """Perception only. The caller saves the result on its scoped parent."""
         role = mime.split("/")[0]
@@ -262,6 +298,10 @@ class AttachmentProcessor:
             return await scoped_document(data, mime, name)
         if imported or len(data) > 4 * 1024 * 1024:
             return ""
+        return await self._describe_media(data, mime, check)
+
+    async def _describe_media(self, data, mime, check):
+        role = mime.split("/")[0]
         provider = self._providers.for_role(role)
         if provider and (role != "image" or provider.supports_vision):
             prompt, block, key = {

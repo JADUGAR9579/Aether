@@ -174,6 +174,12 @@ class Attachment(Model):
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class Quote(Model):
+    text: str = Field(default="", max_length=32768)
+    file: Attachment | None = None
+    missing_file: bool = False
+
+
 class Message(Conversation):
     kind: Literal["message"] = "message"
     author: Reference
@@ -185,6 +191,7 @@ class Message(Conversation):
     body: str
     reply_id: Reference | None
     reply_author: Reference | None = None
+    quote: Quote | None = None
     flags: list[Reference]
     attachments: list[Attachment] = Field(max_length=1)
     edited_at: Counter = 0

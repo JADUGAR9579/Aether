@@ -244,45 +244,22 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 	} else if e.IsEdit || i.Edit != "" {
 		return nil
 	}
-	text := m.GetConversation()
-	var ctx *waE2E.ContextInfo
-	var file attachment
-	name := ""
-	once := e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension
-	switch {
-	case m.GetExtendedTextMessage() != nil:
-		a := m.GetExtendedTextMessage()
-		text, ctx, once = a.GetText(), a.GetContextInfo(), once || a.GetViewOnce()
-	case m.GetImageMessage() != nil:
-		a := m.GetImageMessage()
-		file, text, ctx, once = a, a.GetCaption(), a.GetContextInfo(), once || a.GetViewOnce()
-	case m.GetVideoMessage() != nil:
-		a := m.GetVideoMessage()
-		file, text, ctx, once = a, a.GetCaption(), a.GetContextInfo(), once || a.GetViewOnce()
-	case m.GetAudioMessage() != nil:
-		a := m.GetAudioMessage()
-		file, ctx, once = a, a.GetContextInfo(), once || a.GetViewOnce()
-	case m.GetStickerMessage() != nil:
-		a := m.GetStickerMessage()
-		file, ctx = a, a.GetContextInfo()
-	case m.GetDocumentMessage() != nil:
-		a := m.GetDocumentMessage()
-		file, text, ctx, name = a, a.GetCaption(), a.GetContextInfo(), a.GetFileName()
-	}
+	text, ctx, file, name, once := messageParts(m)
+	once = once || e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension
 	if ctx.GetQuotedMessage() != nil && ctx.GetStanzaID() == "" {
 		return nil
 	}
 	if ctx.GetIsForwarded() || ctx.GetForwardingScore() > 0 || e.IsBotForwarded {
 		flags = append(flags, "forwarded")
 	}
+	decision := false
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "approve", "deny", "details", "revise", "discard":
+		decision = ctx.GetStanzaID() != ""
+	}
 	if kind == "self" {
 		fields := strings.Fields(text)
 		command := len(fields) > 0 && fields[0] == "/a" && strings.HasPrefix(text, "/a")
-		decision := false
-		switch strings.ToLower(strings.TrimSpace(text)) {
-		case "approve", "deny", "details", "revise", "discard":
-			decision = ctx.GetStanzaID() != ""
-		}
 		if !command && !decision && !ownerID.MatchString(ctx.GetStanzaID()) {
 			return nil
 		}
@@ -307,21 +284,77 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 	if b.mode == "personal" && b.session != nil && kind == "direct" && !i.IsFromMe && len(flags) == 0 {
 		b.session.rememberContact(chat, i.PushName, "", false)
 	}
-	var reply, replyAuthor any
-	if ctx.GetStanzaID() != "" {
-		reply = ctx.GetStanzaID()
-		sameChat := ctx.GetRemoteJID() == "" || ctx.GetRemoteJID() == chat || kind == "self" && ctx.GetRemoteJID() == ownLID
-		own := ctx.GetParticipant() == b.account || ownLID != "" && ctx.GetParticipant() == ownLID
-		if ctx.GetQuotedMessage() != nil && sameChat && own {
-			replyAuthor = b.account
-		}
-	}
-	return map[string]any{
+	msg := map[string]any{
 		"kind": "message", "account": b.account, "chat_type": kind, "chat": chat,
 		"author": author, "device": device, "origin": origin, "direction": direction,
 		"message_id": i.ID, "timestamp": i.Timestamp.Unix(), "body": text, "flags": flags,
-		"attachments": files, "reply_id": reply, "reply_author": replyAuthor, "edited_at": edited,
+		"attachments": files, "reply_id": nil, "reply_author": nil, "edited_at": edited,
 	}
+	if ctx.GetStanzaID() == "" {
+		return msg
+	}
+	msg["reply_id"] = ctx.GetStanzaID()
+	sameChat := ctx.GetRemoteJID() == "" || ctx.GetRemoteJID() == chat || ctx.GetRemoteJID() == i.Chat.ToNonAD().String()
+	own := ctx.GetParticipant() == b.account || ownLID != "" && ctx.GetParticipant() == ownLID
+	quoted := ctx.GetQuotedMessage()
+	if !sameChat || quoted == nil {
+		return msg
+	}
+	if own {
+		msg["reply_author"] = b.account
+	}
+	// Only a live, private owner request may bring the quoted content across.
+	// Decisions still use the original sealed prompt and its ID, never this copy.
+	ownerChat := chat == b.scope.Owner || lidJID.MatchString(chat) && i.SenderAlt.ToNonAD().String() == b.scope.Owner
+	private := kind == "self" || b.mode == "dedicated" && kind == "direct" && !i.IsFromMe && ownerChat
+	if !private || decision || origin != "live" || len(flags) != 0 {
+		return msg
+	}
+	if !own {
+		if ctx.GetParticipant() != chat && ctx.GetParticipant() != i.Chat.ToNonAD().String() && ctx.GetParticipant() != b.scope.Owner {
+			return msg
+		}
+		msg["reply_author"] = chat
+	}
+	body, inner, media, filename, viewOnce := messageParts(quoted)
+	if viewOnce || inner.GetExpiration() != 0 || len(body) > 32<<10 {
+		return msg
+	}
+	quote := map[string]any{"text": body}
+	if media != nil {
+		if desc := describe(b.account, b.scope.Owner, filename, media); desc != nil && media.GetFileLength() <= maxMedia {
+			quote["file"] = desc
+		} else {
+			quote["missing_file"] = true
+		}
+	}
+	msg["quote"] = quote
+	return msg
+}
+
+func messageParts(m *waE2E.Message) (text string, ctx *waE2E.ContextInfo, file attachment, name string, once bool) {
+	text = m.GetConversation()
+	switch {
+	case m.GetExtendedTextMessage() != nil:
+		a := m.GetExtendedTextMessage()
+		text, ctx, once = a.GetText(), a.GetContextInfo(), a.GetViewOnce()
+	case m.GetImageMessage() != nil:
+		a := m.GetImageMessage()
+		file, text, ctx, once = a, a.GetCaption(), a.GetContextInfo(), a.GetViewOnce()
+	case m.GetVideoMessage() != nil:
+		a := m.GetVideoMessage()
+		file, text, ctx, once = a, a.GetCaption(), a.GetContextInfo(), a.GetViewOnce()
+	case m.GetAudioMessage() != nil:
+		a := m.GetAudioMessage()
+		file, ctx, once = a, a.GetContextInfo(), a.GetViewOnce()
+	case m.GetStickerMessage() != nil:
+		a := m.GetStickerMessage()
+		file, ctx = a, a.GetContextInfo()
+	case m.GetDocumentMessage() != nil:
+		a := m.GetDocumentMessage()
+		file, text, ctx, name = a, a.GetCaption(), a.GetContextInfo(), a.GetFileName()
+	}
+	return
 }
 
 type cursor struct {

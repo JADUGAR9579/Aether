@@ -8,6 +8,9 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Reinstall Aether to update the bundled WhatsApp bridge before quoting
+  messages and files. No database migration or new setting is needed.
+
 - Existing installations with unfinished workspace setup get a one-time
   introduction in the next eligible private Telegram or Discord conversation.
   Finished workspaces stay finished. No migration or new setting is needed.
@@ -78,6 +81,11 @@ Notable changes to Aether are grouped by release. This project follows
   No new environment variables are required.
 
 ### Added
+
+- Reply to a message or file in a private Telegram or WhatsApp chat to ask
+  about it or say “follow this”. Aether identifies who sent the quote when
+  possible. If it can't read the quote, it asks you to resend it. Normal
+  approvals still apply. See [quoting a message or file](docs/channels/index.md#quoting-a-message-or-file).
 
 - [Personal introductions](docs/quickstart.md#your-first-conversation) let you
   tell Aether what to call you, what you need help with and how you prefer

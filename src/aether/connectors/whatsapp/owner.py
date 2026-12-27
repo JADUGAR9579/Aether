@@ -77,19 +77,33 @@ class OwnerChat(MessagingConnector):
             identity.chat,
         ):
             return
-        quoted = ""
+        previous = None
+        reply_sender = "unknown"
         if msg.reply_id:
-            if msg.reply_author != identity.account:
+            if msg.reply_author not in (identity.account, identity.owner, None):
                 return
             if msg.body.strip().lower() in {*TASK_VERDICTS, "deny", "details"}:
-                await self._respond(identity, msg)
+                if msg.reply_author == identity.account:
+                    await self._respond(identity, msg)
                 return
-            quoted = self.sync.previous_reply(msg.reply_id)
+            if msg.reply_author == identity.account:
+                previous = self.sync.previous_reply(msg.reply_id)
+                # In self-chat the phone and Aether use the same account. Aether
+                # generates only ownerID-shaped send IDs, but other devices can
+                # generate those too. The shape alone never proves an Aether send.
+                if identity.account != identity.owner or previous is not None:
+                    reply_sender = "Aether"
+                elif not re.fullmatch(r"3EB0[A-F0-9]{18}", msg.reply_id) or any(
+                    request == msg.reply_id for request, *_ in self.sync.dialogue
+                ):
+                    reply_sender = "owner"
+            elif msg.reply_author == identity.owner:
+                reply_sender = "owner"
         text = msg.body
         if identity.owner == identity.account:
             if re.match(r"^/a(?:\s|$)", text):
                 text = text[len("/a") :].strip()
-            elif not quoted or text.startswith("/"):
+            elif previous is None or text.startswith("/"):
                 return
             if not text:
                 await self._send(identity, "Write /a followed by your request.", msg.message_id)
@@ -100,6 +114,24 @@ class OwnerChat(MessagingConnector):
             re.I,
         ):
             return
+        quoted = previous or ""
+        reply_file = None
+        unavailable = ""
+        if msg.reply_id:
+            if msg.quote and msg.reply_author:
+                quoted = quoted or msg.quote.text
+                if msg.quote.file:
+                    try:
+                        reply_file = await self.sync.owner_file(msg)
+                    except Exception:
+                        # A missing or expired download must not stop the receive loop.
+                        reply_file = None
+                    if identity != self.identity:
+                        return
+                if msg.quote.missing_file or (msg.quote.file and not reply_file):
+                    unavailable = "file"
+            if not unavailable and not quoted.strip() and not reply_file:
+                unavailable = "message"
         ref = self.store.cipher.blind_token(
             "whatsapp.owner",
             message_identity(
@@ -116,6 +148,9 @@ class OwnerChat(MessagingConnector):
                 whatsapp=identity,
                 reply_to_id=msg.reply_id or "",
                 reply_to_text=quoted,
+                reply_sender=reply_sender,
+                reply_file=reply_file,
+                unavailable=unavailable,
             )
         )
 

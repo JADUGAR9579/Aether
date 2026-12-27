@@ -16,6 +16,7 @@ from ...memory.enrich import heuristic_floor
 from ...memory.events import IngestResult
 from ...whatsapp_identity import direct, number, phone
 from ..attachments import MAX_ATTACHMENT_BYTES, scoped_document
+from ..base import Attachment, classify_attachment
 from .access import Access, group_key, group_label, verified
 from .pairing import PairError, masked
 from .protocol import Conversation, Fetch, Idle, Message, Older, Page, Poll, ProtocolError, Transfer
@@ -24,6 +25,10 @@ from .store import Progress, StaleSession, message_identity
 
 def conversation(item):
     return Conversation(account=item.account, chat=item.chat, chat_type=item.chat_type)
+
+
+def _filename(name):
+    return re.sub(r"[^\w .-]", "_", re.split(r"[/\\]", name)[-1]).strip(". ")[:120] or "Attachment"
 
 
 def pressure():
@@ -60,11 +65,12 @@ class Sync:
         self.paused = False
         events.whatsapp = media.whatsapp = self
 
-    def previous_reply(self, ref):
-        for _, message_id, question, answer in self.dialogue:
+    def previous_reply(self, ref) -> str | None:
+        # An empty answer identifies a known private exchange, not its content.
+        for _, message_id, _, answer in self.dialogue:
             if message_id == ref:
-                return answer or f"Private answer to: {question}"
-        return ""
+                return answer
+        return None
 
     def start(self, access):
         self.retained = access
@@ -392,7 +398,7 @@ class Sync:
             and (
                 msg.body.strip().lower() in ("approve", "deny", "details", "revise", "discard")
                 or msg.reply_author == binding.account
-                and self.previous_reply(msg.reply_id)
+                and self.previous_reply(msg.reply_id) is not None
             )
         ):
             return IngestResult(False, "private")
@@ -672,6 +678,64 @@ class Sync:
             if access.active:
                 self.link.failed.set()
 
+    async def owner_file(self, msg):
+        """Read a live owner's quote without importing it into WhatsApp history."""
+        access = self.link.access
+        chat = conversation(msg)
+        async with self.transfer:
+            self.check(access)
+            if not await self.authorized():
+                raise StaleSession
+            item = msg.quote.file
+            data = await self._fetch_bytes(access, chat, item.model_dump())
+            if not data:
+                return None
+            mime = sniff_media_type(data)
+            name = _filename(item.filename)
+            return Attachment(classify_attachment(name, mime), name, mime, bytes(data))
+
+    async def _fetch_bytes(self, access, wire, item):
+        """Caller holds the transfer lock. Verify every chunk and the complete file."""
+        if (item["size"] or 0) > MAX_ATTACHMENT_BYTES:
+            return b""
+        data = bytearray()
+        try:
+            async with asyncio.timeout(90):
+                while True:
+                    self.check(access, wire if wire.chat_type != "self" else None)
+                    part = await self.request(
+                        access, Fetch(**wire.model_dump(), ref=item["ref"], offset=len(data))
+                    )
+                    if isinstance(part, Idle):
+                        if part.busy:
+                            await asyncio.sleep(0.1)
+                            continue
+                        return b""
+                    if (
+                        not isinstance(part, Transfer)
+                        or part.kind != "media"
+                        or conversation(part) != wire
+                        or part.ref != item["ref"]
+                    ):
+                        raise ProtocolError
+                    chunk = base64.b64decode(part.chunk, validate=True)
+                    if (
+                        not chunk
+                        or len(chunk) != part.byte_count
+                        or len(data) + len(chunk) > MAX_ATTACHMENT_BYTES
+                    ):
+                        return b""
+                    data.extend(chunk)
+                    if part.end:
+                        break
+        except (ValueError, TimeoutError):
+            return b""
+        if (item["size"] and len(data) != item["size"]) or hashlib.sha256(data).hexdigest() != item[
+            "digest"
+        ]:
+            return b""
+        return data
+
     async def download(self, access, row):
         async with self.transfer:
             if not await self.authorized():
@@ -717,50 +781,10 @@ class Sync:
                 ):
                     payload["file"] = "Unavailable"
                     item = None
-            data = bytearray()
-            try:
-                async with asyncio.timeout(90):
-                    while item:
-                        self.check(access, chat)
-                        part = await self.request(
-                            access, Fetch(**wire.model_dump(), ref=item["ref"], offset=len(data))
-                        )
-                        if isinstance(part, Idle):
-                            if part.busy:
-                                await asyncio.sleep(0.1)
-                                continue
-                            raise ValueError
-                        if (
-                            not isinstance(part, Transfer)
-                            or part.kind != "media"
-                            or conversation(part) != wire
-                            or part.ref != item["ref"]
-                        ):
-                            raise ProtocolError
-                        chunk = base64.b64decode(part.chunk, validate=True)
-                        if (
-                            not chunk
-                            or len(chunk) != part.byte_count
-                            or len(data) + len(chunk) > MAX_ATTACHMENT_BYTES
-                        ):
-                            raise ValueError
-                        data.extend(chunk)
-                        if part.end:
-                            break
-                if item and (
-                    (item["size"] and len(data) != item["size"])
-                    or hashlib.sha256(data).hexdigest() != item["digest"]
-                ):
-                    raise ValueError
-            except (ValueError, TimeoutError):
-                data.clear()
+            data = await self._fetch_bytes(access, wire, item) if item else b""
+            if item and not data:
                 payload["file"] = "Unavailable"
-            name = (
-                re.sub(
-                    r"[^\w .-]", "_", re.split(r"[/\\]", item["filename"] if item else "")[-1]
-                ).strip(". ")[:120]
-                or "Attachment"
-            )
+            name = _filename(item["filename"] if item else "")
             if data:
                 self.check(access, chat)
                 current = await storage.whatsapp_message(self.pool, event_id=row["id"])

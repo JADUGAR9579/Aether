@@ -2594,10 +2594,9 @@ async def test_a_why_reply_to_an_unrecorded_message_reaches_the_model() -> None:
     kit.loop.submit_message(_msg("why?", reply_to_id="999", reply_to_text="the earlier words"))
     await kit.loop._tick()
 
-    # nothing linked the reply, so the model answers — and it can see which
-    # of its own messages the question was about
+    # No linked trace. The model sees the quote without assuming its author.
     history = provider.calls[0][1]
-    assert any("(replying to my earlier message:" in m.text for m in history)
+    assert any("sender: unknown" in m.text and "the earlier words" in m.text for m in history)
     assert kit.connector.sent == ["I'm not sure what you mean"]
 
 
@@ -3407,6 +3406,46 @@ def _shared_image_message(text: str = "") -> InboundMessage:
         actor_id=1,
         attachments=(Attachment("image", "cat.png", "image/png", b"png-bytes"),),
     )
+
+
+async def test_follow_this_uses_quote_not_as_a_command_or_new_upload():
+    from dataclasses import replace
+
+    provider = FakeProvider([Turn(text="Here is the requested draft.")])
+    kit = LoopKit(provider)
+    kit.loop._attachments = AttachmentProcessor(FakeRegistry(provider), kit.events)
+    kit.loop.submit_message(
+        replace(
+            _msg("follow this", reply_to_id="19", reply_to_text="Draft a note"),
+            reply_file=Attachment("doc", "steps.txt", "text/plain", b"Include the blue orchid"),
+        )
+    )
+    await kit.loop._tick()
+    system, history, _ = provider.calls[0]
+    assert "follow this" in system and "normal approvals" in system
+    assert "Draft a note" in history[-1].text and "blue orchid" in history[-1].text
+    assert history[-1].text.endswith("follow this")
+    assert [event["payload"]["text"] for event in kit.events.ingested] == ["follow this"]
+
+
+@pytest.mark.parametrize("missing", ["message", "file", ""])
+async def test_failed_quote_asks_for_resend_without_calling_model(missing):
+    from dataclasses import replace
+
+    provider = FakeProvider([])
+    kit = LoopKit(provider)
+    kit.loop._attachments = AttachmentProcessor(FakeRegistry(provider), kit.events)
+    kit.loop.submit_message(
+        replace(
+            _msg("follow this", reply_to_id="19"),
+            unavailable=missing,
+            reply_file=None if missing else Attachment("doc", "empty.txt", "text/plain", b" "),
+        )
+    )
+    await kit.loop._tick()
+    assert len(kit.connector.sent) == 1 and "resend" in kit.connector.sent[0]
+    assert (missing or "file") in kit.connector.sent[0]
+    assert not provider.calls and not kit.events.ingested
 
 
 async def test_a_shared_image_becomes_memory_in_the_same_tick() -> None:

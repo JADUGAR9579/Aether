@@ -226,7 +226,7 @@ class FakeTelegramApp:
         self.initialized = False
         self.started = False
         self.stopped = False
-        self.shutdown = False
+        self.did_shutdown = False
 
     async def _noop(self) -> None:
         pass
@@ -247,7 +247,7 @@ class FakeTelegramApp:
         self.stopped = True
 
     async def shutdown(self) -> None:
-        self.shutdown = True
+        self.did_shutdown = True
 
 
 def _tg_update(
@@ -391,6 +391,63 @@ async def test_telegram_a_reply_to_a_file_message_names_the_file() -> None:
         None,
     )
     assert received[1].reply_to_text == "(a message that carried the file 'photo.jpg')"
+
+
+@pytest.mark.parametrize(
+    "sender, expected", [(42, "owner"), (73, "Aether"), (91, "unknown"), (None, "unknown")]
+)
+async def test_telegram_quote_identifies_only_this_bot_and_owner(sender, expected):
+    received = []
+
+    async def inbound(message):
+        received.append(message)
+
+    app = FakeTelegramApp()
+    connector = TelegramConnector(
+        token="73:test", owner_id=42, on_inbound=inbound, app_factory=lambda token: app
+    )
+    await connector.start()
+    original = SimpleNamespace(
+        message_id=10, text="quoted words", from_user=SimpleNamespace(id=sender) if sender else None
+    )
+    await app.handlers[0].callback(_tg_update("who sent this?", reply_to=original), None)
+    assert received[-1].reply_sender == expected
+    await connector.stop()
+    assert app.did_shutdown
+
+
+async def test_telegram_quoted_selection_file_and_unavailable_original():
+    received = []
+
+    async def inbound(message):
+        received.append(message)
+
+    _, app = await _started_telegram(inbound=inbound)
+    original = _tg_file_update(
+        b"Use short lines", caption="full caption", name="rules.txt"
+    ).effective_message
+    original.message_id = 10
+    original.from_user = SimpleNamespace(id=42)
+    update = _tg_update("follow this", reply_to=original)
+    update.effective_message.quote = SimpleNamespace(text="short excerpt")
+    await app.handlers[0].callback(update, None)
+    assert received[-1].reply_file.data == b"Use short lines"
+    assert received[-1].reply_sender == "owner"
+    assert not received[-1].attachments and received[-1].reply_to_id == "10"
+    assert (
+        "short excerpt" in received[-1].reply_to_text
+        and "full caption" not in received[-1].reply_to_text
+    )
+    original.document.file_size = MAX_ATTACHMENT_BYTES + 1
+    await app.handlers[0].callback(update, None)
+    assert received[-1].unavailable == "file" and received[-1].reply_file is None
+    original.chat_id = 99
+    await app.handlers[0].callback(update, None)
+    assert received[-1].unavailable == "message" and not received[-1].reply_to_text
+    await app.handlers[0].callback(
+        _tg_update("follow this", reply_to=SimpleNamespace(message_id=9)), None
+    )
+    assert received[-1].unavailable == "message"
 
 
 async def test_telegram_send_answers_with_the_message_id() -> None:

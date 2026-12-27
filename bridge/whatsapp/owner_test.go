@@ -123,3 +123,42 @@ func TestOwnerUpload(t *testing.T) {
 		t.Fatal("superseded generation")
 	}
 }
+
+func TestOwnerQuoteScopeAndFiles(t *testing.T) {
+	b := sampleStream().filter
+	b.mode = "dedicated"
+	b.scope.Owner = b.scope.Direct[0]
+	jid, _ := types.ParseJID(b.scope.Owner)
+	quoted := &waE2E.Message{Conversation: new("write a brief note")}
+	ctx := &waE2E.ContextInfo{StanzaID: new("prior"), Participant: &b.scope.Owner, QuotedMessage: quoted}
+	request := &waE2E.ExtendedTextMessage{Text: new("follow this"), ContextInfo: ctx}
+	e := &events.Message{Info: types.MessageInfo{ID: "request", Timestamp: time.Now(), MessageSource: types.MessageSource{Chat: jid, Sender: jid}}, Message: &waE2E.Message{ExtendedTextMessage: request}}
+	live := func() map[string]any { return b.normalize(e, "live") }
+	if live()["quote"].(map[string]any)["text"] != "write a brief note" || b.normalize(e, "history")["quote"] != nil {
+		t.Fatal("quoted text must only travel with a live request")
+	}
+	ctx.RemoteJID = new("other@g.us")
+	if live()["quote"] != nil || live()["reply_id"] != "prior" {
+		t.Fatal("external reply must be unavailable")
+	}
+	ctx.RemoteJID = nil
+	img := &waE2E.ImageMessage{Caption: new("caption"), ViewOnce: new(true)}
+	ctx.QuotedMessage = &waE2E.Message{ImageMessage: img}
+	if live()["quote"] != nil {
+		t.Fatal("view once quote")
+	}
+	img.ViewOnce = nil
+	if live()["quote"].(map[string]any)["missing_file"] != true {
+		t.Fatal("missing file was treated as text alone")
+	}
+	img.DirectPath, img.FileLength = new("/media"), new(uint64(10))
+	img.MediaKey, img.FileSHA256, img.FileEncSHA256 = make([]byte, 32), bytes.Repeat([]byte{1}, 32), make([]byte, 32)
+	q := live()["quote"].(map[string]any)
+	if q["text"] != "caption" || q["file"] == nil {
+		t.Fatal("missing caption or file")
+	}
+	ctx.QuotedMessage = nil
+	if live()["reply_id"] != "prior" || live()["quote"] != nil {
+		t.Fatal("lost reference to unavailable message")
+	}
+}

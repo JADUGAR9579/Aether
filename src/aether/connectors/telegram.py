@@ -188,7 +188,10 @@ class TelegramConnector(MessagingConnector):
         attachments = await self._collect_attachments(message) if origin else []
         # the user's words live in the caption when the message carries a file
         text = message.text or getattr(message, "caption", None) or ""
-        if not text and not attachments:
+        unavailable = (
+            "file" if origin and not attachments and self._replied_file_name(message) else ""
+        )
+        if not text and not attachments and not unavailable:
             return
         handle = f"@{user.username}" if user.username else f"id:{user.id}"
         if origin:
@@ -199,18 +202,43 @@ class TelegramConnector(MessagingConnector):
             message_id,
             len(attachments),
         )
-        reply_to = getattr(message, "reply_to_message", None)
-        reply_to_text = ""
-        if reply_to is not None:
-            # the answered message's words live in its caption when it
-            # carried a file, and its own filename rides along — so
-            # "send it back" as a reply resolves by metadata instead of
-            # a guessed media id
-            reply_to_text = reply_to.text or getattr(reply_to, "caption", None) or ""
+        reply_to = getattr(message, "reply_to_message", None) if origin else None
+        reply_id = reply_to_text = ""
+        reply_sender = "unknown"
+        reply_file = None
+        selected = getattr(getattr(message, "quote", None), "text", "") or ""
+        if origin and (
+            getattr(message, "external_reply", None)
+            or (reply_to is not None and str(getattr(reply_to, "chat_id", chat_ref)) != chat_ref)
+        ):
+            unavailable = "message"
+        elif reply_to is not None:
+            reply_id = str(getattr(reply_to, "message_id", None) or "")
+            sender = getattr(getattr(reply_to, "from_user", None), "id", None)
+            if sender == self._owner_id:
+                reply_sender = "owner"
+            elif sender and str(sender) == self._bot_id:
+                reply_sender = "Aether"
+            reply_to_text = (
+                selected
+                or getattr(reply_to, "text", None)
+                or getattr(reply_to, "caption", None)
+                or ""
+            )
             name = self._replied_file_name(reply_to)
             if name is not None:
-                marker = f"(a message that carried the file '{name}')"
-                reply_to_text = f"{reply_to_text} {marker}".strip()
+                files = await self._collect_attachments(reply_to)
+                if files and files[0].data:
+                    reply_file = files[0]
+                else:
+                    unavailable = "file"
+                reply_to_text = (
+                    f"{reply_to_text} (a message that carried the file '{name}')".strip()
+                )
+            elif not reply_to_text.strip():
+                unavailable = "message"
+        elif origin and selected:
+            reply_to_text = selected
         await self._emit_inbound(
             InboundMessage(
                 surface="telegram",
@@ -218,7 +246,10 @@ class TelegramConnector(MessagingConnector):
                 handle=handle,
                 text=text,
                 chat_ref=chat_ref,
-                reply_to_id=str(reply_to.message_id) if reply_to is not None else "",
+                reply_to_id=reply_id,
+                reply_sender=reply_sender,
+                reply_file=reply_file,
+                unavailable=unavailable,
                 reply_to_text=reply_to_text,
                 attachments=tuple(attachments),
                 message_id=str(message_id),
@@ -324,7 +355,7 @@ class TelegramConnector(MessagingConnector):
                 len(data),
             )
             return None
-        return data
+        return data or None
 
     async def _remember_card(self, card: str, item_id: int, buttons: set[str], *, task=False):
         save = getattr(self._approvals, "bind_telegram_card", None)

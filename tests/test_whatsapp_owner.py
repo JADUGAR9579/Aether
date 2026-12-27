@@ -7,13 +7,14 @@ from unittest.mock import AsyncMock
 import pytest
 from fakes import FakeProvider, FakeRegistry, FakeSurfaceConnector
 from test_proactive_store import _claim, _make_store
-from test_whatsapp_sync import ACCOUNT, CHAT, message
+from test_whatsapp_sync import ACCOUNT, CHAT, file, message
 from test_whatsapp_sync import link as link
 from test_write_claims import send, worker
 
 from aether.authz.approvals import APPROVED, DENIED
 from aether.config import Settings
 from aether.connectors import Attachment, build_messaging_connectors
+from aether.connectors.attachments import AttachmentProcessor
 from aether.connectors.base import InboundMessage, MessagingConnector
 from aether.connectors.whatsapp.protocol import Binding, OwnerFile, OwnerReply, Receipt
 from aether.llm.types import Turn
@@ -110,6 +111,69 @@ async def chat(link, db, monkeypatch, request):
     await wa.resume_link()
     assert wa.chat_ready
     return wa, b, kit, writes
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_owner_quoted_file_and_resend(chat):
+    wa, b, kit, _ = chat
+    provider = FakeProvider([Turn(text="A short note")])
+    kit.loop._providers = FakeRegistry(provider)
+    kit.loop._attachments = AttachmentProcessor(kit.loop._providers, kit.events)
+    prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+
+    async def reply(key, quote):
+        msg = incoming(
+            wa,
+            key,
+            prefix + "follow this",
+            reply_id="original",
+            reply_author=wa.identity.owner,
+            quote=quote,
+        )
+        await wa.sync.receive(wa.access, msg)
+        await kit.loop._tick()
+
+    await reply("first", {"text": "Draft this", "file": file(b.data)})
+    assert len(provider.calls) == 1
+    prompt = provider.calls[0][1][-1].text
+    assert "sender: owner" in prompt
+    assert "Draft this" in prompt and b.data.decode() in prompt and prompt.endswith("follow this")
+    assert b.fetches == [0]
+    assert b.data.decode() not in str(kit.traces.created) and "Draft this" not in str(
+        kit.traces.created
+    )
+    assert wa.sync.previous_reply(b.sent[-1].operation) == ""
+    await reply("second", {"file": file(b"different")})
+    assert "resend" in b.sent[-1].text and "file" in b.sent[-1].text
+    await reply("third", None)
+    assert "resend" in b.sent[-1].text and "message" in b.sent[-1].text
+    assert len(provider.calls) == 1 and not kit.connector.sent
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_whatsapp_quote_sender_with_shared_or_separate_accounts(chat):
+    wa, _, kit, _ = chat
+    personal = wa.identity.owner == ACCOUNT
+    prefix = "/a " if personal else ""
+    # An ID shaped like Aether's isn't proof in Message yourself.
+    ref = "3EB0" + "A" * 18
+    for key, expected in [("unseen", "unknown" if personal else "Aether"), ("known", "Aether")]:
+        if key == "known":
+            wa.sync.dialogue.append(("question", ref, "earlier request", ""))
+        await wa.sync.receive(
+            wa.access,
+            incoming(
+                wa,
+                key,
+                prefix + "who sent this?",
+                reply_id=ref,
+                reply_author=ACCOUNT,
+                quote={"text": "quoted content"},
+            ),
+        )
+        queued = kit.loop._queue.get_nowait()
+        assert queued.reply_sender == expected
+        assert queued.reply_to_text == "quoted content"
 
 
 @pytest.mark.parametrize("chat", [True, False], indirect=True)
@@ -477,6 +541,7 @@ async def test_private_follow_up_and_contact_recall(chat, monkeypatch):
     await kit.loop._tick()
     assert "What did Sam say?" in str(provider.calls[1][1])
     assert "Which service?" in str(provider.calls[1][1])
+    assert "sender: Aether" in provider.calls[1][1][-1].text
     assert "synthetic latest" in str(provider.calls[2][1])
     assert "synthetic private answer" not in str(wa.sync.dialogue)
     await respond(wa, ref, "/a more", key="prefixed")

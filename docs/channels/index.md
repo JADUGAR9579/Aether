@@ -50,6 +50,24 @@ the field and choose **Reset**. If setup had no owner, this disables that chat.
 Changing the local owner ID and restarting takes precedence over an earlier
 panel change made against a different setup ID.
 
+## Quoting a message or file
+
+In a private Telegram or WhatsApp owner chat, use **Reply** on the message
+or file, then ask your question. On personal WhatsApp, reply in **Message
+yourself** with `/a` and your request. For example, reply to a checklist with
+`/a follow this` or, on Telegram, `follow this`. Aether uses the quoted steps
+for that request only. Quoting a message never approves an action.
+
+Aether distinguishes messages you sent from its own replies. In **Message
+yourself**, both use the same account, so an older message may have an
+unknown sender. The sender of a forwarded message isn't necessarily its author.
+
+Aether reads the quoted text (or your selected excerpt on Telegram) and
+supported files when available. If it can't read the original, it asks you
+to resend it or paste the relevant text. On personal WhatsApp, you can also
+paste the text after `/a`. Private and view-once content is not recovered
+from other chats. File limits and memory permissions still apply.
+
 ## WhatsApp owner chat
 
 In **Apps & Permissions**, select **Connect** on the WhatsApp card beside
@@ -95,7 +113,7 @@ mean WhatsApp hasn't shared that conversation with Aether.
 
 For a follow-up, use `/a` again or reply directly to a recent Aether answer
 on your phone. Aether keeps up to eight exchanges in memory for the current
-connection. It keeps the question alone when the answer used private history.
+connection. It keeps the question alone when the answer used private history or a quote.
 Changing access or reconnecting clears this context. After that, use `/a`
 and include the name or question again.
 

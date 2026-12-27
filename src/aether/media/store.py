@@ -208,6 +208,17 @@ class MediaStore:
             )
         return MediaRef(media_id=media_id, media_type=media_type, filename=filename, size=len(data))
 
+    async def matching_upload(self, data: bytes, origin: str) -> MediaRecord | None:
+        """Reopen only identical bytes already retained in this conversation."""
+        await require_access()
+        if not scope_key():
+            return None
+        media_id = await self._pool.fetchval(
+            "SELECT id FROM media_blobs WHERE dedup_mac = $1",
+            self._cipher.media_tag(data, origin, scope_key()),
+        )
+        return await self.get(media_id, max_bytes=len(data)) if media_id else None
+
     async def get(
         self, media_id: int, *, event_id: int | None = None, max_bytes: int | None = None
     ) -> MediaRecord | None:
