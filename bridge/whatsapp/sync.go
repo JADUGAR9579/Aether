@@ -105,7 +105,7 @@ func (s *stream) receive(event any) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e, ok := event.(*events.UndecryptableMessage); ok {
-		if s.filter != nil && s.fresh.Load() && !e.IsUnavailable && s.filter.phoneChat(e.Info) {
+		if s.filter != nil && s.fresh.Load() && !e.IsUnavailable && s.filter.selfChat(e.Info) {
 			s.notice = "unreadable"
 		}
 		return true
@@ -139,7 +139,7 @@ func (s *stream) receive(event any) bool {
 	return s.enqueue(m, origin)
 }
 
-func (b *bridge) phoneChat(i types.MessageInfo) bool {
+func (b *bridge) selfChat(i types.MessageInfo) bool {
 	if b.mode != "personal" || !i.IsFromMe || i.IsGroup || i.Multicast {
 		return false
 	}
@@ -155,14 +155,12 @@ func selfCommand(text string) bool {
 // Report only a fixed reason for a missed self-chat command, never its content.
 func (s *stream) enqueue(m *events.Message, origin string) bool {
 	msg := s.filter.normalize(m, origin)
-	if s.filter.phoneChat(m.Info) {
+	if s.filter.selfChat(m.Info) {
 		text, _, file, _, _ := messageParts(m.Message)
 		if selfCommand(text) {
 			switch {
 			case origin != "live":
 				s.notice = "delayed"
-			case m.Info.Sender.Device != 0:
-				s.notice = "linked_device"
 			case file != nil:
 				s.notice = "caption"
 			case msg == nil || msg["chat_type"] != "self":
@@ -232,7 +230,7 @@ func (b *bridge) contactAddress(jid types.JID, alternate string) string {
 	return id
 }
 
-func (b *bridge) primaryDestination(e *events.Message, origin, chat, ownLID string) bool {
+func (b *bridge) matchesDestination(e *events.Message, origin, chat, ownLID string) bool {
 	if meta := e.Info.DeviceSentMeta; meta != nil {
 		return meta.DestinationJID == chat || chat == b.account && ownLID != "" && meta.DestinationJID == ownLID
 	}
@@ -241,6 +239,15 @@ func (b *bridge) primaryDestination(e *events.Message, origin, chat, ownLID stri
 	}
 	alt := e.Info.RecipientAlt.ToNonAD().String()
 	return alt == "" || alt == b.account || alt == ownLID
+}
+
+// Other linked devices can issue requests, but never this bridge.
+func (b *bridge) otherLinkedDevice(sender types.JID) bool {
+	if b.client == nil || b.client.Store == nil || sender.Device == 0 {
+		return false
+	}
+	local := b.client.Store.GetJID().Device
+	return local != 0 && sender.Device != local && sender.Device != b.client.Store.GetLID().Device
 }
 
 func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
@@ -262,8 +269,13 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 		if ownLID != "" && author == ownLID {
 			author = b.account
 		}
-		if i.Sender.Device == 0 && b.primaryDestination(e, origin, chat, ownLID) {
-			device = "primary"
+		if b.matchesDestination(e, origin, chat, ownLID) {
+			switch {
+			case i.Sender.Device == 0:
+				device = "primary"
+			case origin == "live" && b.selfChat(i) && b.otherLinkedDevice(i.Sender):
+				device = "linked"
+			}
 		}
 	}
 	if !i.IsGroup && chat != ownLID && lidJID.MatchString(chat) {
@@ -279,7 +291,7 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 			author = chat
 		}
 	}
-	if i.IsFromMe && chat == b.account && !i.IsGroup && b.mode == "personal" && device == "primary" {
+	if b.selfChat(i) && (device == "primary" || device == "linked") {
 		kind = "self"
 	} else if !b.allows(b.current, b.account, kind, chat) {
 		return nil

@@ -207,7 +207,9 @@ def test_link_whatsapp(page, live_server, token, personal):
     card.locator("svg[role=img]").wait_for()
     card.get_by_text("Confirm account").click()
     if personal:
-        card.get_by_text("Message yourself", exact=False).wait_for()
+        card.get_by_text(
+            "Message yourself on your phone or a linked device", exact=False
+        ).wait_for()
         assert card.locator("strong").count() == 0
     else:
         card.locator("strong").wait_for()

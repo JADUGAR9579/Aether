@@ -427,7 +427,7 @@ func TestStartupQueueRequiresAccessAndBounds(t *testing.T) {
 	}
 }
 
-func TestPhoneReadinessAndPrivateNotices(t *testing.T) {
+func TestSelfChatReadinessAndPrivateNotices(t *testing.T) {
 	b := sampleStream().filter
 	b.client = &whatsmeow.Client{}
 	b.scope.Kind, b.scope.Owner = "scope", b.account
@@ -462,7 +462,7 @@ func TestPhoneReadinessAndPrivateNotices(t *testing.T) {
 			Notice, Kind string
 		}
 		if json.Unmarshal([]byte(read()), &got) != nil || got.Kind != "idle" || got.Live != live || got.Notice != notice {
-			t.Fatal("wrong phone status", got)
+			t.Fatal("wrong self-chat status", got)
 		}
 	}
 	poll(false, "")
@@ -477,5 +477,5 @@ func TestPhoneReadinessAndPrivateNotices(t *testing.T) {
 	dispatch(&events.Message{Info: info, Message: &waE2E.Message{Conversation: new("private text")}})
 	poll(true, "")
 	dispatch(&events.Message{Info: info, Message: &waE2E.Message{Conversation: new("/a private text")}})
-	poll(true, "linked_device")
+	poll(true, "unverified")
 }

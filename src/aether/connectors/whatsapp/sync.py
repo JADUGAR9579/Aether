@@ -38,13 +38,13 @@ from .store import Progress, StaleSession, message_identity
 
 log = logging.getLogger("aether.connectors.whatsapp")
 
-PHONE_NOTICES = {
+SELF_CHAT_NOTICES = {
     "delayed": "WhatsApp delivered a request late. Send a new request when connected.",
-    "linked_device": "Send requests from your main phone, not a linked device.",
+    "linked_device": "Reinstall Aether to update WhatsApp support for linked devices.",
     "caption": "Reply to the file with /a and your question instead of using a caption.",
-    "unverified": "Aether could not verify the request. Use Message yourself on your main phone.",
+    "unverified": "Aether could not verify the request. Send a new request in Message yourself.",
     "unsupported": "Send a new text request without forwarding, editing or disappearing messages.",
-    "unreadable": "Aether could not read a message from your phone. Check Linked devices in WhatsApp.",
+    "unreadable": "Aether could not read a message in Message yourself. Check Linked devices in WhatsApp.",
 }
 
 
@@ -505,7 +505,11 @@ class Sync:
         live = (
             msg.origin == "live"
             and time.time() - 120 <= msg.timestamp <= time.time() + 10
-            and msg.device == ("primary" if outgoing else "external")
+            and (
+                msg.device == ("primary" if outgoing else "external")
+                or personal
+                and msg.device == "linked"
+            )
         )
         edited = "edited" in flags or bool(msg.edited_at)
         imported = not live or edited
@@ -724,7 +728,7 @@ class Sync:
                     if result.live:
                         self.link.mark_live(access)
                     if result.notice and access.scope.mode == "personal":
-                        self.link.problem = PHONE_NOTICES[result.notice]
+                        self.link.problem = SELF_CHAT_NOTICES[result.notice]
                         log.warning("WhatsApp: %s", self.link.problem)
                     if result.receipts and self.link.delivery:
                         self.link.delivery.start()

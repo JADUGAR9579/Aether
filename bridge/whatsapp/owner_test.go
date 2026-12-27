@@ -16,6 +16,9 @@ import (
 func TestOwnerSelfChat(t *testing.T) {
 	b := sampleStream().filter
 	jid, _ := types.ParseJID(b.account)
+	local := jid
+	local.Device = 1
+	b.client = &whatsmeow.Client{Store: &store.Device{ID: &local}}
 	ctx := &waE2E.ContextInfo{StanzaID: new("prompt"), Participant: &b.account, QuotedMessage: &waE2E.Message{Conversation: new("untrusted")}}
 	text := &waE2E.ExtendedTextMessage{Text: new(" Details "), ContextInfo: ctx}
 	e := &events.Message{Info: types.MessageInfo{ID: "one", Timestamp: time.Now(), MessageSource: types.MessageSource{IsFromMe: true, Chat: jid, Sender: jid}}, Message: &waE2E.Message{ExtendedTextMessage: text}}
@@ -24,15 +27,18 @@ func TestOwnerSelfChat(t *testing.T) {
 	}
 	e.Info.DeviceSentMeta = &types.DeviceSentMeta{DestinationJID: b.account}
 	e.Info.Sender.Device = 2
-	if b.normalize(e, "live") != nil {
-		t.Fatal("linked device")
+	if b.normalize(e, "history") != nil {
+		t.Fatal("linked device history")
 	}
-	e.Info.Sender.Device = 0
-	msg := b.normalize(e, "live")
-	raw, _ := json.Marshal(msg)
-	if msg["reply_author"] != b.account || msg["reply_id"] != "prompt" || bytes.Contains(raw, []byte("untrusted")) {
-		t.Fatal("wrong quote")
+	for id, device := range map[uint16]string{0: "primary", 2: "linked"} {
+		e.Info.Sender.Device = id
+		msg := b.normalize(e, "live")
+		raw, _ := json.Marshal(msg)
+		if msg["device"] != device || msg["reply_author"] != b.account || msg["reply_id"] != "prompt" || bytes.Contains(raw, []byte("untrusted")) {
+			t.Fatal("wrong quote", device)
+		}
 	}
+	e.Info.Sender.Device = 2
 	ctx.StanzaID = new("3EB0012345678901234567")
 	text.Text = new("the earlier one")
 	if b.normalize(e, "live")["reply_author"] != b.account {
@@ -50,16 +56,18 @@ func TestOwnerSelfChat(t *testing.T) {
 		}
 	}
 	text.Text = new("/a question")
-	if b.normalize(e, "live")["device"] != "primary" {
+	if b.normalize(e, "live")["device"] != "linked" {
 		t.Fatal("command lost")
 	}
 }
 
-func TestLivePhoneSelfCommand(t *testing.T) {
+func TestLiveSelfCommand(t *testing.T) {
 	s := sampleStream()
 	phone, _ := types.ParseJID(s.filter.account)
 	lid := types.NewJID("123456789", types.HiddenUserServer)
-	s.filter.client = &whatsmeow.Client{Store: &store.Device{ID: &phone, LID: lid}}
+	local := phone
+	local.Device = 1
+	s.filter.client = &whatsmeow.Client{Store: &store.Device{ID: &local, LID: lid}}
 	e := (&events.Message{
 		Info: types.MessageInfo{
 			ID: "command", Timestamp: time.Now(),
@@ -69,9 +77,12 @@ func TestLivePhoneSelfCommand(t *testing.T) {
 	}).UnwrapRaw()
 	s.receive(e)
 	s.fresh.Store(true)
-	e.Info.Sender.Device = 2
+	e.Info.Sender.Device = local.Device
 	s.receive(e)
-	e.Info.Sender.Device = 0
+	e.Info.Sender.Device = 2
+	e.RetryCount = 1
+	s.receive(e)
+	e.RetryCount = 0
 	e.Info.DeviceSentMeta = &types.DeviceSentMeta{DestinationJID: "12025550101@s.whatsapp.net"}
 	s.receive(e)
 	e.Info.DeviceSentMeta = nil
@@ -83,12 +94,15 @@ func TestLivePhoneSelfCommand(t *testing.T) {
 	e.Info.RecipientAlt = types.EmptyJID
 	for _, jid := range []types.JID{lid, phone} {
 		e.Info.Chat, e.Info.Sender = jid, jid
-		s.receive(e)
-		var msg map[string]any
-		if len(s.live) != 1 || json.Unmarshal(<-s.live, &msg) != nil ||
-			msg["chat_type"] != "self" || msg["device"] != "primary" || msg["origin"] != "live" ||
-			msg["body"] != "/a /status" || msg["author"] != s.filter.account || msg["chat"] != s.filter.account {
-			t.Fatal("lost live phone command", jid.Server)
+		for id, device := range map[uint16]string{0: "primary", 2: "linked", 4: "linked"} {
+			e.Info.Sender.Device = id
+			s.receive(e)
+			var msg map[string]any
+			if len(s.live) != 1 || s.notice != "" || json.Unmarshal(<-s.live, &msg) != nil ||
+				msg["chat_type"] != "self" || msg["device"] != device || msg["origin"] != "live" ||
+				msg["body"] != "/a /status" || msg["author"] != s.filter.account || msg["chat"] != s.filter.account {
+				t.Fatal("lost live command", jid.Server, device)
+			}
 		}
 	}
 }

@@ -101,10 +101,15 @@ enter the full phone number. You can also search known chats by number, includin
 with spaces, parentheses or hyphens. Enter the full number with its country
 code to add someone new.
 
-Aether accepts new private messages from the enrolled owner on a dedicated account. On a personal
-account, open **Message yourself** on your phone and type `/a` followed by a
-space and your request. For example, send `/a /status`. Aether
-ignores ordinary self-notes, forwarded commands and commands in groups.
+On a dedicated account, Aether accepts new private messages from the enrolled
+owner. On a personal account, open **Message yourself** on your phone or any
+other device linked to the same WhatsApp account, including WhatsApp Web and
+Desktop. Type `/a` followed by a space and your request. For example, send
+`/a /status`. Aether ignores ordinary self-notes, forwarded commands and
+commands in groups.
+
+Anyone with access to a linked device can send requests and approve actions
+as you. Remove devices you no longer trust under **Linked devices** in WhatsApp.
 
 Ask `/a What did Sam say on WhatsApp?` to search accessible saved messages.
 If several contacts match, give the full number. The newest messages come
@@ -112,8 +117,8 @@ first, even when older messages were imported later. Missing history can
 mean WhatsApp hasn't shared that conversation with Aether.
 
 For a follow-up, use `/a` again or reply directly to a recent Aether answer
-on your phone. Aether keeps up to eight exchanges in memory for the current
-connection, including short excerpts of quoted text, your questions and its
+from any device. Aether keeps up to eight exchanges in memory for the
+current connection, including short excerpts of quoted text, your questions and its
 answers. Replying directly selects that thread. Otherwise Aether uses recent
 exchanges and can bring an earlier topic back when you name it. There’s no fixed
 phrase or time limit. Reconnecting or changing access clears this window. It

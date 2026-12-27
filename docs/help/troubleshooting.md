@@ -294,9 +294,11 @@ disconnect just to clear this wait.
 Aether reconnects automatically after a dropped connection. During reconnection,
 the bridge can hold up to 64 new live messages while it checks chat access.
 Commands delivered as offline history never run. Once connected, send a new
-`/a /status` in **Message yourself** from your phone on a personal account,
-or send `/status` from the verified owner to a dedicated account. Check the
-panel before repeating a request that could send a message or change data.
+`/a /status` in **Message yourself** from your phone or a linked device on a
+personal account. If Aether still asks for your main phone, rebuild the bridge
+and restart Aether. For a dedicated account, send `/status` from the verified
+owner. Check the panel before repeating a request that could send a message
+or change data.
 
 If access must end, disconnect in Apps & Permissions. If logout cannot be
 confirmed, remove the device in WhatsApp under **Linked devices**. Queued

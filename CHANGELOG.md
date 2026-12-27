@@ -13,8 +13,11 @@ Notable changes to Aether are grouped by release. This project follows
   week boundaries. With history enabled, older eligible messages and linked
   replies in the same private chat can now reach your configured model on demand.
 
-- Reinstall Aether to update the bundled WhatsApp bridge before quoting
-  messages and files. No database migration or new setting is needed.
+- Reinstall Aether and restart it to update the bundled WhatsApp bridge for
+  linked-device requests and quoted messages and files. All devices linked
+  to your personal WhatsApp account can now issue requests and approve actions.
+  Review **Linked devices** in WhatsApp and remove any you no longer trust.
+  No database migration or new setting is needed.
 
 - Existing installations with unfinished workspace setup get a one-time
   introduction in the next eligible private Telegram or Discord conversation.
@@ -172,7 +175,8 @@ Notable changes to Aether are grouped by release. This project follows
 - Connect WhatsApp beside Telegram in Apps & Permissions. Scan the QR code
   and confirm your account. Only a separate number needs a verification message.
   For a personal account, review chat access in Contacts and start requests
-  in Message yourself on your primary phone with `/a` followed by a space.
+  in Message yourself on your phone or a linked device with `/a` followed by
+  a space. You can switch devices for follow-ups and approval replies.
   Send `/a /status` to check that Aether replies. Search for people and
   joined groups together by name in Contacts, even when WhatsApp hides a
   phone number. Refresh contacts if groups appear first.
@@ -219,7 +223,7 @@ Notable changes to Aether are grouped by release. This project follows
   from permission denials.
 
 - WhatsApp now shows **On** only after live delivery starts. If that stalls,
-  Aether retries automatically. The connection card explains why a phone
+  Aether retries automatically. The connection card explains why a
   request was skipped when WhatsApp provides enough information. After an
   abrupt shutdown, new sessions hold the connection for at most three minutes
   instead of twenty. Aether renews that hold once a minute while running.

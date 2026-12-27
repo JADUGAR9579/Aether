@@ -92,7 +92,7 @@ class OwnerChat(MessagingConnector):
                 return
             if msg.reply_author == identity.account:
                 previous = self.sync.previous_reply(msg.reply_id)
-                # In self-chat the phone and Aether use the same account. Aether
+                # In self-chat the owner and Aether use the same account. Aether
                 # generates only ownerID-shaped send IDs, but other devices can
                 # generate those too. The shape alone never proves an Aether send.
                 if identity.account != identity.owner or previous is not None:

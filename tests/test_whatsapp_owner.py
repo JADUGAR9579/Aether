@@ -79,7 +79,7 @@ async def chat(link, db, monkeypatch, request):
         elif isinstance(q, OwnerReply):
             b.sent.append(q)
             if personal:
-                await s.receive(wa.access, incoming(wa, q.operation, "/a echo"))
+                await s.receive(wa.access, incoming(wa, q.operation, "/a echo", device="linked"))
         else:
             return await exchange(frame)
         return frame.model_copy(
@@ -194,6 +194,7 @@ async def test_private_turn(chat, caplog):
     await receive("old", prefix + "ignored", origin="history")
     await receive("old", prefix + "ignored")
     await receive("unverified", prefix + "ignored", device="unknown")
+    await receive("wrong-device", prefix + "ignored", device="external" if personal else "linked")
     await receive("caption", prefix + "ignored", flags=["caption"])
     await receive("quoted", prefix + "ignored", reply_id="other", reply_author=CHAT)
     await loop.handle_inbound(
@@ -309,7 +310,9 @@ async def test_shared_reviews(chat, db):
     await respond(wa, ref, "Details", "read")
     assert "first" in b.sent[-1].text and "sam@example.invalid" in b.sent[-1].text
     assert loop._queue.empty() and len(await loop._approvals.list_pending()) == 2 and not writes
-    await respond(wa, ref, " aPProve ")
+    await respond(
+        wa, ref, " aPProve ", device="linked" if wa.identity.owner == ACCOUNT else "external"
+    )
     assert len(writes) == 1 and (await loop._approvals.get(first)).decided_by == "whatsapp"
     await respond(wa, ref, "Deny", "late")
     assert "already" in b.sent[-1].text
@@ -576,20 +579,22 @@ async def test_unlink_during_generation_discards_private_reply(chat):
 
 @pytest.mark.parametrize("chat", [True], indirect=True)
 @pytest.mark.parametrize("idle_first", [True, False])
-async def test_first_phone_command_after_live_sync(chat, caplog, idle_first):
+@pytest.mark.parametrize("device", ["primary", "linked"])
+async def test_first_self_command_after_live_sync(chat, caplog, idle_first, device):
     from aether.connectors.whatsapp.protocol import Idle
 
     wa, b, kit, _ = chat
-    request = incoming(wa, "sample", "/a /status")
+    request = incoming(wa, "sample", "/a /status", device=device)
     b.live = False
     await wa.refresh_scope()
     assert not wa.chat_ready and not wa.summary()["ready"]
     if idle_first:
+        # An older installed bridge can still report the former restriction.
         b.inbox.append(Idle(live=True, notice="linked_device"))
         async with asyncio.timeout(3):
             while not wa.problem:
                 await asyncio.sleep(0.01)
-        assert wa.chat_ready and "main phone" in wa.summary()["problem"]
+        assert wa.chat_ready and "Reinstall Aether" in wa.summary()["problem"]
     b.inbox.append(request)
     async with asyncio.timeout(3):
         while kit.loop._queue.empty():
@@ -649,6 +654,7 @@ async def test_natural_followups_keep_the_quote_and_distinguish_apps(chat):
     fourth = await ask(
         "fourth",
         "Would that make the flow easier for a new user?",
+        device="linked" if wa.identity.owner == ACCOUNT else "external",
         reply_id=ref,
         reply_author=ACCOUNT,
     )
