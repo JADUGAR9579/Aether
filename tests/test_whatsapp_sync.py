@@ -16,12 +16,15 @@ from aether.connectors.whatsapp import WhatsAppConnector
 from aether.connectors.whatsapp.protocol import (
     Attachment,
     Binding,
+    Change,
     Fetch,
     Frame,
     Idle,
     Message,
     Page,
     Poll,
+    Save,
+    Status,
     Transfer,
 )
 from aether.connectors.whatsapp.store import StaleSession
@@ -76,6 +79,7 @@ class Bridge(PairBridge):
         self.fetches = []
         self.inbox = []
         self.sync = False
+        self.live = True
 
     async def exchange(self, frame):
         q = frame.payload
@@ -94,6 +98,10 @@ class Bridge(PairBridge):
             )
         elif isinstance(q, Poll):
             data = self.inbox.pop(0) if self.inbox else Idle()
+        elif q.kind == "scope" and self.sync:
+            data = Status(
+                state="ready" if self.live else "syncing", account=q.account, capabilities=["chat"]
+            )
         elif q.kind == "older":
             data = Idle(gap=True)
         else:
@@ -443,6 +451,38 @@ async def test_live_enrichment_stays_scoped(link):
     assert not await s.search("scoped summary")
 
 
+async def test_lost_socket_flushes_and_restores_polling(link, monkeypatch):
+    wa, b, s = link
+    await wa.stop()
+    b.sync = True
+    b.inbox = [
+        Status(state="reconnecting", account=ACCOUNT, capabilities=[], error="temporary"),
+        message("after", origin="live", chat=b.owner, author=b.owner),
+    ]
+    commands = []
+    exchange = b.exchange
+
+    async def record(frame):
+        commands.append(frame.payload.kind)
+        if commands[-2:] == ["poll", "stop"] and not s.owner.called:
+            update = Save(
+                revision=frame.payload.revision,
+                changes=[Change(namespace="session", ref="peer", value="updated")],
+            )
+            return frame.model_copy(update={"payload": update})
+        return await exchange(frame)
+
+    monkeypatch.setattr(b, "exchange", record)
+    await wa.resume_link()
+    async with asyncio.timeout(4):
+        while not s.owner.called:
+            await asyncio.sleep(0.01)
+    first = commands.index("poll")
+    assert commands[first : first + 4] == ["poll", "stop", "records", "start"]
+    assert wa._lease.revision == 1
+    assert wa.chat_ready and s.owner.await_args.args[0].message_id == "after"
+
+
 async def test_new_contact_gap_and_control_during_import(link):
     wa, b, s = link
     await wa.stop()
@@ -530,3 +570,22 @@ async def test_budget_pauses_history_only(link):
     assert s.defer_history()
     assert (await s.receive(wa.access, message("live", origin="live"))).stored
     assert "database" in s.status
+
+
+async def test_stuck_live_start_reconnects_even_if_pings_succeed(link, monkeypatch, caplog):
+    import aether.connectors.whatsapp as connector
+
+    wa, b, _ = link
+    await wa.stop()
+    b.sync, b.live = True, False
+    monkeypatch.setattr(connector, "PING_INTERVAL", 0.02)
+    monkeypatch.setattr(connector, "LIVE_TIMEOUT", 0.08)
+    await wa.resume_link()
+    generation = wa.access.generation
+    assert not wa.chat_ready and "Waiting for WhatsApp" in wa.summary()["progress"]
+    b.live = True
+    async with asyncio.timeout(4):
+        while not wa.chat_ready:
+            await asyncio.sleep(0.01)
+    assert wa.access.generation > generation and wa.state == "ready"
+    assert "did not finish starting live delivery" in caplog.text

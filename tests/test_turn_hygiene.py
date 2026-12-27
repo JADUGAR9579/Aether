@@ -19,7 +19,14 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fakes import FakeEventStore, FakeMediaStore, FakeProvider, FakeRegistry, held_texts
+from fakes import (
+    FakeEventStore,
+    FakeMediaStore,
+    FakeProvider,
+    FakeRegistry,
+    held_texts,
+    triage_turn,
+)
 from test_agent_loop import LoopKit, _event, _msg
 from test_attachments import _image, _message
 
@@ -140,7 +147,8 @@ async def test_an_unprompted_tick_never_pulses(monkeypatch) -> None:
                             arguments={"content": "saw the mail"},
                         )
                     ]
-                )
+                ),
+                triage_turn("send"),
             ]
         )
     )

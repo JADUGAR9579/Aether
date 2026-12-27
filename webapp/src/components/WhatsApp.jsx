@@ -157,7 +157,7 @@ export default function WhatsApp({ onReady }) {
       {open && linked ? <>
         <p>{status.account ? (status.mode === "personal" ? "Personal account" : "Separate number") + " · " + status.account : "Saved account"}</p>
         <p>{plainText(status.problem || status.progress || (status.ready ? "Connected" : "Waiting for chat access."))}</p>
-        {status.mode === "personal" && <p>On your phone, open Message yourself and start requests with /a followed by a space.</p>}
+        {status.mode === "personal" && <p>Open Message yourself on your phone or a linked device. Start requests with /a followed by a space.</p>}
         {status.confirm_scope && <a href="#/contacts">Review chat access in Contacts</a>}
         <Button disabled={busy} onClick={() => update("disconnect")}>Disconnect</Button>
       </> : mode && <>

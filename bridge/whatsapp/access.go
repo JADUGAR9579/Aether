@@ -40,7 +40,10 @@ func (b *bridge) apply(f frame) error {
 	b.current = f.header
 	b.scope = &s
 	b.openStream()
-	return b.status("disconnected", "")
+	if !b.fresh.Load() {
+		return b.status("syncing", "")
+	}
+	return b.status("ready", "")
 }
 
 func (b *bridge) allows(h header, account, kind, chat string) bool {

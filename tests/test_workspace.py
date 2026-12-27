@@ -146,7 +146,7 @@ async def test_context_block_orders_sections_and_strips_provenance(db) -> None:
     assert identity_at < soul_at < agents_at < user_at < memory_at
     assert "<!--" not in block  # provenance is for the agent's tools, not the prompt
     assert "prefers short replies" in block
-    assert "First-run setup" in block  # BOOTSTRAP.md still present
+    assert "BOOTSTRAP.md" not in block  # chat owns the introduction
 
 
 @pytest.mark.integration

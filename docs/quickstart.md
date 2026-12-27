@@ -81,6 +81,43 @@ Send `/status` in your connected Telegram or Discord chat to check the agent.
 Then [connect your first app](#first-connectors). For saved answers, generated
 files, and release updates, see the [wizard guide](start/setup-wizard.md).
 
+## Your first conversation
+
+Say hello in your private Telegram or Discord chat. Aether asks what to call you,
+what you work on or want help with, and how you like replies. Answer in your own
+words, one question at a time or all together. For example:
+
+> Call me Jules. I run a bookshop and need help with supplier follow-ups.
+> Keep replies short.
+
+Direct answers become profile defaults right away, not permissions or scheduled
+work. Check them with `/profile`, or edit and remove them in **Memory & Context**.
+Setup uses your configured reasoning model, which may be hosted remotely. Don't
+share credentials. Unconfirmed suggestions stay separate.
+
+Need something first? Ask for it. Aether answers first and offers setup once.
+You can ask to skip a question, stop altogether or pick this up another time.
+Changing the subject or leaving a question unanswered for 15 minutes pauses the
+conversation without reminders. Ask to resume personal setup or send `/setup`.
+Pausing or stopping doesn't erase answers already saved. Setup requires the
+workspace and unrestricted memory. It doesn't run in forwarded messages or
+WhatsApp's isolated chat.
+
+## Finding a past conversation
+
+In your private Telegram or Discord chat, ask “What did we decide about hosting
+last week?”, “What command did you give me for the database?” or “What were we
+talking about on December 15 between 6 and 7 PM?” Ask for the time if you need
+it. For older messages the time may be when Aether recorded the message.
+
+Each week runs from Monday through Sunday in your configured time zone.
+Changing weeks doesn't clear your chat or require a new conversation. Aether
+keeps a few recent exchanges in context and can look up older excerpts from
+that same verified chat when needed. It doesn't send a whole week to the model.
+Results are limited; narrow the date or topic for a busy period. Search works
+without embeddings. Your [memory choices](reference/configuration.md#owner-memory-choices)
+still apply. WhatsApp uses its own separate history.
+
 ## Manual setup
 
 The following commands use a Linux or macOS shell.

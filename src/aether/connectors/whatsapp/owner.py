@@ -1,6 +1,7 @@
 """Private owner traffic. Only a successfully delivered and sealed prompt can decide a review."""
 
 import base64
+import logging
 import re
 import secrets
 from datetime import UTC, datetime
@@ -15,6 +16,8 @@ from ..attachments import MAX_ATTACHMENT_BYTES
 from ..base import TASK_VERDICTS, InboundMessage, MessagingConnector
 from .protocol import OwnerFile, OwnerReply, Receipt
 from .store import message_identity
+
+log = logging.getLogger("aether.connectors.whatsapp")
 
 STALE = "That request was already handled, changed or expired. Check the panel."
 PANEL = "Please review the full request and decide in the panel."
@@ -35,6 +38,7 @@ class OwnerChat(MessagingConnector):
             self.enabled
             and self.config.messaging.whatsapp.enabled
             and self._can_sync
+            and self.state == "ready"
             and self._bridge
             and lease
             and lease.link_id
@@ -77,19 +81,59 @@ class OwnerChat(MessagingConnector):
             identity.chat,
         ):
             return
-        quoted = ""
+        if msg.attachments:
+            # Captions never run through command or approval dispatch.
+            try:
+                attachment = await self.sync.owner_file(msg)
+            except Exception:
+                attachment = None
+            if identity != self.identity:
+                return
+            if not attachment:
+                await self._send(
+                    identity, "I couldn't download the file. Please resend it.", msg.message_id
+                )
+                return
+            ref = self._owner_ref(identity)
+            await self._emit_inbound(
+                InboundMessage(
+                    self.name,
+                    "owner",
+                    "",
+                    ref,
+                    message_id=msg.message_id,
+                    whatsapp=identity,
+                    attachments=(attachment,),
+                )
+            )
+            return
+        previous = None
+        reply_sender = "unknown"
         if msg.reply_id:
-            if msg.reply_author != identity.account:
+            if msg.reply_author not in (identity.account, identity.owner, None):
                 return
             if msg.body.strip().lower() in {*TASK_VERDICTS, "deny", "details"}:
-                await self._respond(identity, msg)
+                if msg.reply_author == identity.account:
+                    await self._respond(identity, msg)
                 return
-            quoted = self.sync.previous_reply(msg.reply_id)
+            if msg.reply_author == identity.account:
+                previous = self.sync.previous_reply(msg.reply_id)
+                # In self-chat the owner and Aether use the same account. Aether
+                # generates only ownerID-shaped send IDs, but other devices can
+                # generate those too. The shape alone never proves an Aether send.
+                if identity.account != identity.owner or previous is not None:
+                    reply_sender = "Aether"
+                elif not re.fullmatch(r"3EB0[A-F0-9]{18}", msg.reply_id) or any(
+                    turn.request_id == msg.reply_id for turn in self.sync.dialogue
+                ):
+                    reply_sender = "owner"
+            elif msg.reply_author == identity.owner:
+                reply_sender = "owner"
         text = msg.body
         if identity.owner == identity.account:
             if re.match(r"^/a(?:\s|$)", text):
                 text = text[len("/a") :].strip()
-            elif not quoted or text.startswith("/"):
+            elif previous is None or text.startswith("/"):
                 return
             if not text:
                 await self._send(identity, "Write /a followed by your request.", msg.message_id)
@@ -100,12 +144,27 @@ class OwnerChat(MessagingConnector):
             re.I,
         ):
             return
-        ref = self.store.cipher.blind_token(
-            "whatsapp.owner",
-            message_identity(
-                identity.account, identity.chat, identity.owner, str(identity.link_id)
-            ),
-        ).hex()
+        self.problem = None
+        log.info("WhatsApp received a private request.")
+        quoted = previous or ""
+        reply_file = None
+        unavailable = ""
+        if msg.reply_id:
+            if msg.quote and msg.reply_author:
+                quoted = quoted or msg.quote.text
+                if msg.quote.file:
+                    try:
+                        reply_file = await self.sync.owner_file(msg)
+                    except Exception:
+                        # A missing or expired download must not stop the receive loop.
+                        reply_file = None
+                    if identity != self.identity:
+                        return
+                if msg.quote.missing_file or (msg.quote.file and not reply_file):
+                    unavailable = "file"
+            if not unavailable and not quoted.strip() and not reply_file:
+                unavailable = "message"
+        ref = self._owner_ref(identity)
         await self._emit_inbound(
             InboundMessage(
                 self.name,
@@ -116,8 +175,19 @@ class OwnerChat(MessagingConnector):
                 whatsapp=identity,
                 reply_to_id=msg.reply_id or "",
                 reply_to_text=quoted,
+                reply_sender=reply_sender,
+                reply_file=reply_file,
+                unavailable=unavailable,
             )
         )
+
+    def _owner_ref(self, identity):
+        return self.store.cipher.blind_token(
+            "whatsapp.owner",
+            message_identity(
+                identity.account, identity.chat, identity.owner, str(identity.link_id)
+            ),
+        ).hex()
 
     async def send_to_user(self, text, *, attachment=None, reply_to=None):
         return await self._send(self.identity, text, reply_to, attachment)
@@ -180,7 +250,9 @@ class OwnerChat(MessagingConnector):
             and result.operation == result.message_id == reply.operation
             and result.outcome in ("accepted", "delivered")
         ):
+            log.info("WhatsApp accepted a private reply.")
             return result.message_id
+        log.warning("WhatsApp did not confirm the private reply.")
         return None
 
     async def _bind(self, identity, ref, item, value, *, task=False):

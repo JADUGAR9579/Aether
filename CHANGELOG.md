@@ -8,6 +8,28 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Reinstall and restart Aether to update the WhatsApp bridge for direct owner
+  uploads. With memory on, files explicitly shared with Aether on WhatsApp,
+  including files quoted in requests, now persist in encrypted PostgreSQL
+  storage, not just for a single turn. No schema migration is required.
+
+- Startup indexes existing chat times and exchange links. No setup, transcript
+  rewrite or new service is needed. Check `memory.default_timezone` for local
+  week boundaries. With history enabled, older eligible messages and linked
+  replies in the same private chat can now reach your configured model on demand.
+
+- Reinstall Aether and restart it to update the bundled WhatsApp bridge for
+  linked-device requests and quoted messages and files. All devices linked
+  to your personal WhatsApp account can now issue requests and approve actions.
+  Review **Linked devices** in WhatsApp and remove any you no longer trust.
+  No database migration or new setting is needed.
+
+- Existing installations with unfinished workspace setup get a one-time
+  introduction in the next eligible private Telegram or Discord conversation.
+  Finished workspaces stay finished. No migration or new setting is needed.
+  Your reasoning model interprets setup replies; direct answers become profile
+  defaults immediately. Review or remove them in **Memory & Context**.
+
 - **Background work now includes mail preparation and waiting-reply checks.**
   If already enabled, eligible mail can reach your configured model even
   without ongoing responsibilities. Review connected accounts and private chats
@@ -72,6 +94,26 @@ Notable changes to Aether are grouped by release. This project follows
   No new environment variables are required.
 
 ### Added
+
+- File follow-ups in WhatsApp, Telegram and Discord can use saved filenames,
+  message references and matching text from the same owner chat after restart,
+  even with embeddings off. In personal WhatsApp use `/a` as a file caption or
+  reply to the file with `/a` and a question. Existing storage limits apply.
+
+- [Conversation search](docs/quickstart.md#finding-a-past-conversation) finds
+  past messages and replies by topic, date or time in your private Telegram or
+  Discord chat. Monday starts a new week without interrupting follow-ups.
+  Ordinary turns use a small rolling window rather than an entire session.
+
+- Reply to a message or file in a private Telegram or WhatsApp chat to ask
+  about it or say “follow this”. Aether identifies who sent the quote when
+  possible. If it can't read the quote, it asks you to resend it. Normal
+  approvals still apply. See [quoting a message or file](docs/channels/index.md#quoting-a-message-or-file).
+
+- [Personal introductions](docs/quickstart.md#your-first-conversation) let you
+  tell Aether what to call you, what you need help with and how you prefer
+  replies. Start with a task, skip questions, pause, stop or resume with
+  `/setup`. Aether keeps your progress across restarts without reminders.
 
 - Connected web searches run without a daily Aether limit. Ongoing public
   research can refine topics with public terms. Weekly findings are searchable
@@ -143,7 +185,8 @@ Notable changes to Aether are grouped by release. This project follows
 - Connect WhatsApp beside Telegram in Apps & Permissions. Scan the QR code
   and confirm your account. Only a separate number needs a verification message.
   For a personal account, review chat access in Contacts and start requests
-  in Message yourself on your primary phone with `/a` followed by a space.
+  in Message yourself on your phone or a linked device with `/a` followed by
+  a space. You can switch devices for follow-ups and approval replies.
   Send `/a /status` to check that Aether replies. Search for people and
   joined groups together by name in Contacts, even when WhatsApp hides a
   phone number. Refresh contacts if groups appear first.
@@ -160,6 +203,25 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Fixed
 
+- Forgetting a message with a verified exchange link now removes its linked
+  reply from the transcript too, so it cannot repeat the forgotten message.
+
+- WhatsApp, Telegram and Discord can use the current conversation to find
+  related activity across connected apps without naming each app. Aether keeps
+  the source of each match and distinguishes previous activity from a live
+  check. Keyword and relationship matching work without Gemini embeddings.
+- WhatsApp now keeps recent questions with their quoted text and answers.
+  Direct replies follow the selected exchange, and naming an earlier topic can
+  bring it back into the conversation. Aether separates relevant app activity
+  from the conversation and no longer mixes saved WhatsApp messages into a
+  general memory search just because the request came from WhatsApp.
+
+- Background feed messages now get the same relevance check across chats,
+  including explicit sends and questions. Aether removes internal source tags,
+  keeps “no message needed” notes private and suppresses recent repeats per
+  destination, even without saved chat history. Requested alerts and reminders
+  keep their own delivery rules.
+
 - Decision Traces now show WhatsApp requests, tool calls, rulings and replies
   like other chat channels. Turns that read saved WhatsApp history still keep
   recalled messages and the derived reply out of the trace, and turns
@@ -170,6 +232,15 @@ Notable changes to Aether are grouped by release. This project follows
   names, and the reasoning panel explains invalid inputs across apps separately
   from permission denials.
 
+- WhatsApp now shows **On** only after live delivery starts. If that stalls,
+  Aether retries automatically. The connection card explains why a
+  request was skipped when WhatsApp provides enough information. After an
+  abrupt shutdown, new sessions hold the connection for at most three minutes
+  instead of twenty. Aether renews that hold once a minute while running.
+- WhatsApp reconnects when the network connection closes or repeatedly stops
+  responding, even if the account still appears signed in. Aether saves pending
+  session updates before retrying and checks fresh messages received during
+  reconnection against the restored chat permissions.
 - WhatsApp now waits at most 30 seconds between reconnect attempts. After a
   successful connection check, the next interruption starts with a one-second
   retry delay instead of inheriting delays from earlier outages.

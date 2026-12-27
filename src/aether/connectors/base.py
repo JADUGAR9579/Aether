@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Protocol
+from datetime import datetime
+from typing import Any, Literal, Protocol
 
 from ..authz.approvals import EXPIRED, PENDING
 from ..origin import WhatsAppOrigin
@@ -123,6 +124,12 @@ class InboundMessage:
     memory_revision: int | None = field(default=None, repr=False, compare=False)
     scope: RecallScope | None = field(default=None, repr=False, compare=False)
     connector: MessagingConnector | None = field(default=None, repr=False, compare=False)
+    reply_sender: Literal["owner", "Aether", "unknown"] = "unknown"
+    # A quoted file belongs to the previous message, not to this upload.
+    reply_file: Attachment | None = field(default=None, repr=False)
+    reply_file_context: str = field(default="", repr=False)
+    unavailable: Literal["", "message", "file"] = ""
+    sent_at: datetime | None = None
 
 
 InboundHandler = Callable[[InboundMessage], Awaitable[None]]

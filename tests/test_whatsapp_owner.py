@@ -7,15 +7,17 @@ from unittest.mock import AsyncMock
 import pytest
 from fakes import FakeProvider, FakeRegistry, FakeSurfaceConnector
 from test_proactive_store import _claim, _make_store
-from test_whatsapp_sync import ACCOUNT, CHAT, message
+from test_whatsapp_sync import ACCOUNT, CHAT, file, message
 from test_whatsapp_sync import link as link
 from test_write_claims import send, worker
 
 from aether.authz.approvals import APPROVED, DENIED
 from aether.config import Settings
 from aether.connectors import Attachment, build_messaging_connectors
+from aether.connectors.attachments import AttachmentProcessor
 from aether.connectors.base import InboundMessage, MessagingConnector
 from aether.connectors.whatsapp.protocol import Binding, OwnerFile, OwnerReply, Receipt
+from aether.connectors.whatsapp.sync import Exchange
 from aether.llm.types import Turn
 from aether.memory.deliveries import Deliveries
 from aether.memory.inbound import DbInboundStates
@@ -77,7 +79,7 @@ async def chat(link, db, monkeypatch, request):
         elif isinstance(q, OwnerReply):
             b.sent.append(q)
             if personal:
-                await s.receive(wa.access, incoming(wa, q.operation, "/a echo"))
+                await s.receive(wa.access, incoming(wa, q.operation, "/a echo", device="linked"))
         else:
             return await exchange(frame)
         return frame.model_copy(
@@ -113,6 +115,69 @@ async def chat(link, db, monkeypatch, request):
 
 
 @pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_owner_quoted_file_and_resend(chat):
+    wa, b, kit, _ = chat
+    provider = FakeProvider([Turn(text="A short note")])
+    kit.loop._providers = FakeRegistry(provider)
+    kit.loop._attachments = AttachmentProcessor(kit.loop._providers, kit.events)
+    prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+
+    async def reply(key, quote):
+        msg = incoming(
+            wa,
+            key,
+            prefix + "follow this",
+            reply_id="original",
+            reply_author=wa.identity.owner,
+            quote=quote,
+        )
+        await wa.sync.receive(wa.access, msg)
+        await kit.loop._tick()
+
+    await reply("first", {"text": "Draft this", "file": file(b.data)})
+    assert len(provider.calls) == 1
+    prompt = provider.calls[0][1][-1].text
+    assert "sender: owner" in prompt
+    assert "Draft this" in prompt and b.data.decode() in prompt and prompt.endswith("follow this")
+    assert b.fetches == [0]
+    assert b.data.decode() not in str(kit.traces.created) and "Draft this" not in str(
+        kit.traces.created
+    )
+    assert wa.sync.previous_reply(b.sent[-1].operation) == ""
+    await reply("second", {"file": file(b"different")})
+    assert "resend" in b.sent[-1].text and "file" in b.sent[-1].text
+    await reply("third", None)
+    assert "resend" in b.sent[-1].text and "message" in b.sent[-1].text
+    assert len(provider.calls) == 1 and not kit.connector.sent
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_whatsapp_quote_sender_with_shared_or_separate_accounts(chat):
+    wa, _, kit, _ = chat
+    personal = wa.identity.owner == ACCOUNT
+    prefix = "/a " if personal else ""
+    # An ID shaped like Aether's isn't proof in Message yourself.
+    ref = "3EB0" + "A" * 18
+    for key, expected in [("unseen", "unknown" if personal else "Aether"), ("known", "Aether")]:
+        if key == "known":
+            wa.sync.dialogue.append(Exchange("question", ref, "earlier request", ""))
+        await wa.sync.receive(
+            wa.access,
+            incoming(
+                wa,
+                key,
+                prefix + "who sent this?",
+                reply_id=ref,
+                reply_author=ACCOUNT,
+                quote={"text": "quoted content"},
+            ),
+        )
+        queued = kit.loop._queue.get_nowait()
+        assert queued.reply_sender == expected
+        assert queued.reply_to_text == "quoted content"
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
 async def test_private_turn(chat, caplog):
     wa, b, kit, _ = chat
     loop = kit.loop
@@ -129,6 +194,7 @@ async def test_private_turn(chat, caplog):
     await receive("old", prefix + "ignored", origin="history")
     await receive("old", prefix + "ignored")
     await receive("unverified", prefix + "ignored", device="unknown")
+    await receive("wrong-device", prefix + "ignored", device="external" if personal else "linked")
     await receive("caption", prefix + "ignored", flags=["caption"])
     await receive("quoted", prefix + "ignored", reply_id="other", reply_author=CHAT)
     await loop.handle_inbound(
@@ -244,7 +310,9 @@ async def test_shared_reviews(chat, db):
     await respond(wa, ref, "Details", "read")
     assert "first" in b.sent[-1].text and "sam@example.invalid" in b.sent[-1].text
     assert loop._queue.empty() and len(await loop._approvals.list_pending()) == 2 and not writes
-    await respond(wa, ref, " aPProve ")
+    await respond(
+        wa, ref, " aPProve ", device="linked" if wa.identity.owner == ACCOUNT else "external"
+    )
     assert len(writes) == 1 and (await loop._approvals.get(first)).decided_by == "whatsapp"
     await respond(wa, ref, "Deny", "late")
     assert "already" in b.sent[-1].text
@@ -456,6 +524,7 @@ async def test_private_follow_up_and_contact_recall(chat, monkeypatch):
     provider = FakeProvider(
         [
             Turn(text="Which service?"),
+            Turn(tool_calls=[ToolCall(id="open", name="request_tools")]),
             Turn(
                 text="",
                 tool_calls=[
@@ -477,8 +546,9 @@ async def test_private_follow_up_and_contact_recall(chat, monkeypatch):
     await kit.loop._tick()
     assert "What did Sam say?" in str(provider.calls[1][1])
     assert "Which service?" in str(provider.calls[1][1])
-    assert "synthetic latest" in str(provider.calls[2][1])
-    assert "synthetic private answer" not in str(wa.sync.dialogue)
+    assert "sender: Aether" in provider.calls[1][1][-1].text
+    assert "synthetic latest" in str(provider.calls[3][1])
+    assert wa.sync.dialogue[-1].answer == ""
     await respond(wa, ref, "/a more", key="prefixed")
     assert kit.loop._queue.get_nowait().reply_to_id == ref
     wa.config.contacts.whatsapp.mode = "enforce"
@@ -505,3 +575,223 @@ async def test_unlink_during_generation_discards_private_reply(chat):
     assert not bridge.sent and not kit.connector.sent and not kit.loop._resumes
     assert "marker" not in str(kit.traces.created)
     assert not await kit.loop._surfaces.deliveries.recent()
+
+
+@pytest.mark.parametrize("chat", [True], indirect=True)
+@pytest.mark.parametrize("idle_first", [True, False])
+@pytest.mark.parametrize("device", ["primary", "linked"])
+async def test_first_self_command_after_live_sync(chat, caplog, idle_first, device):
+    from aether.connectors.whatsapp.protocol import Idle
+
+    wa, b, kit, _ = chat
+    request = incoming(wa, "sample", "/a /status", device=device)
+    b.live = False
+    await wa.refresh_scope()
+    assert not wa.chat_ready and not wa.summary()["ready"]
+    if idle_first:
+        # An older installed bridge can still report the former restriction.
+        b.inbox.append(Idle(live=True, notice="linked_device"))
+        async with asyncio.timeout(3):
+            while not wa.problem:
+                await asyncio.sleep(0.01)
+        assert wa.chat_ready and "Reinstall Aether" in wa.summary()["problem"]
+    b.inbox.append(request)
+    async with asyncio.timeout(3):
+        while kit.loop._queue.empty():
+            await asyncio.sleep(0.01)
+    assert wa.chat_ready and not wa.problem
+    await kit.loop._tick()
+    assert len(b.sent) == 1 and "no approvals waiting" in b.sent[0].text
+    assert ACCOUNT not in caplog.text and "/a /status" not in caplog.text
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_natural_followups_keep_the_quote_and_distinguish_apps(chat):
+    from test_agent_loop import _event
+
+    wa, b, kit, writes = chat
+    prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+    note = "Replace the confirmation button with a natural reply."
+    explanation = "The note proposes a change to confirmations."
+    provider = FakeProvider(
+        [
+            Turn(text=text)
+            for text in [explanation, "In other words", "A different topic", "Original thread"]
+        ]
+    )
+    kit.loop._providers = FakeRegistry(provider)
+    mail = _event(1)
+    mail.payload.update(subject="Refund reminder", sender="Jordan Smith")
+    calendar = _event(2, source="calendar")
+    calendar.payload.update(summary="Atlas kickoff with Jordan", description="Friday afternoon")
+    kit.context.context.events = [mail, calendar]
+
+    async def ask(key, text, **kwargs):
+        await wa.sync.receive(wa.access, incoming(wa, key, prefix + text, **kwargs))
+        await kit.loop._tick()
+        return "\n".join(m.text for m in provider.calls[-1][1])
+
+    first = await ask(
+        "first",
+        "what's this",
+        reply_id="note",
+        reply_author=wa.identity.owner,
+        quote={"text": note},
+    )
+    ref = b.sent[-1].operation
+    assert note in first and "sender: owner" in first and "Refund" not in first
+    second = await ask("second", "what it means?")
+    assert note in second and explanation in second and "what's this" in second
+    assert "Refund" not in second and "Atlas" not in second
+    assert second.endswith("what it means?")
+    assert note not in str(kit.traces.created) and explanation not in str(kit.traces.created)
+    third = await ask("third", "When is the Atlas kickoff with Jordan Smith?")
+    assert "Friday afternoon" in third and "background from calendar" in third
+    assert "Refund" not in third and third.endswith("Jordan Smith?")
+    assert wa.sync.dialogue[-1].background == ("calendar",)
+    assert wa.sync.dialogue[-1].checked == ()
+    # Direct replies select the actual message, even after a topic change.
+    fourth = await ask(
+        "fourth",
+        "Would that make the flow easier for a new user?",
+        device="linked" if wa.identity.owner == ACCOUNT else "external",
+        reply_id=ref,
+        reply_author=ACCOUNT,
+    )
+    assert note in fourth and explanation in fourth and "Atlas" not in fourth
+    assert len(provider.calls) == len(b.sent) == 4 and not writes and not kit.connector.sent
+
+
+async def test_return_to_named_topic_keeps_complete_exchange_and_newest_turn(chat):
+    wa, b, kit, _ = chat
+    provider = FakeProvider([Turn(text="Welcome back"), Turn(text="Fresh session")])
+    kit.loop._providers = FakeRegistry(provider)
+    wa.sync.dialogue.append(
+        Exchange(
+            "a", "b", "What's this?", "Handle storage limits", "x", "Neon database quotas", "owner"
+        )
+    )
+    for i in range(6):
+        wa.sync.dialogue.append(Exchange(f"q{i}", f"a{i}", f"question {i}", f"answer {i}"))
+    await wa.sync.receive(wa.access, incoming(wa, "first", "Back to Neon, what if that fills up?"))
+    await kit.loop._tick()
+    history = "\n".join(m.text for m in provider.calls[0][1])
+    assert "Neon database quotas" in history and "Handle storage limits" in history
+    assert "question 5" in history and "answer 5" in history and "question 0" not in history
+    assert len(wa.sync.dialogue) == 8
+    await wa.stop()
+    await wa.resume_link()
+    await wa.sync.receive(wa.access, incoming(wa, "second", "Any other options?"))
+    await kit.loop._tick()
+    assert len(b.sent) == 2
+    assert "Neon" not in str(provider.calls[1][1]) and "answer 5" not in str(provider.calls[1][1])
+
+
+async def test_whatsapp_followup_retrieves_linked_app_evidence(chat):
+    from test_topics import EARLIER, FOLLOWUP, pipeline, records
+
+    wa, _, kit, _ = chat
+    kit.loop._query_pipeline = pipeline(records())
+    provider = FakeProvider([Turn(text="Bring the prototype.")])
+    kit.loop._providers = FakeRegistry(provider)
+    wa.sync.dialogue.append(Exchange("before", "reply", EARLIER, "Good luck."))
+    await wa.sync.receive(wa.access, incoming(wa, "follow", FOLLOWUP))
+    await kit.loop._tick()
+    context = "\n".join(m.text for m in provider.calls[0][1])
+    assert "Bring the working prototype" in context and "Lamp refund" not in context
+    assert "private conversation" not in context and "another account" not in context
+    assert context.endswith(FOLLOWUP)
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_encrypted_owner_document_followup_after_restart(chat, db):
+    from dataclasses import replace
+
+    from aether.memory.indexes import MemoryIndex
+    from aether.scope import upload_scope, use_scope
+
+    wa, b, kit, _ = chat
+    s = wa.sync
+    loop = kit.loop
+    loop._events = s.events
+    provider = FakeProvider(
+        [
+            Turn(text="Your slot is Monday"),
+            Turn(text="Ari has a Tuesday slot"),
+            Turn(text="Other topic"),
+        ]
+    )
+    loop._providers = FakeRegistry(provider)
+    loop._attachments = AttachmentProcessor(loop._providers, s.events, media=s.media)
+    prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+    b.data = (
+        b"Lab schedule\nJamie: Monday\n"
+        + b"Other sessions\n" * 350
+        + b"Alexandra: Tuesday afternoon"
+    )
+    await s.receive(
+        wa.access,
+        incoming(
+            wa,
+            "first",
+            prefix + "Which lab slot is mine?",
+            reply_id="doc",
+            reply_author=wa.identity.owner,
+            quote={"file": file(b.data)},
+        ),
+    )
+    await loop._tick()
+    assert await db.fetchval("SELECT count(*) FROM media_blobs") == 1
+    assert await db.fetchval("SELECT count(*) FROM events") == 1
+    assert b"Alexandra" not in await db.fetchval("SELECT payload_enc FROM events")
+    assert b"Alexandra" not in await db.fetchval("SELECT bytes_enc FROM media_blobs")
+    await wa.stop()
+    s.events._index = MemoryIndex()
+    await s.events._index.rebuild(db, wa.store.cipher)
+    await wa.resume_link()
+    await s.receive(wa.access, incoming(wa, "next", prefix + "And for Alexandra?"))
+    await loop._tick()
+    assert "Alexandra: Tuesday afternoon" in provider.calls[1][1][-1].text
+    assert "Which lab slot is mine?" in provider.calls[1][1][-1].text
+    assert "Alexandra: Tuesday afternoon" not in str(kit.traces.created)
+    await s.receive(wa.access, incoming(wa, "other", prefix + "Look up the weather in Madrid"))
+    await loop._tick()
+    assert "Tuesday afternoon" not in str(provider.calls[2][1])
+    scope = loop._surfaces.endpoint(wa)
+    with use_scope(scope), upload_scope():
+        rows = await s.events.recent_uploads()
+        assert len(rows) == 1
+        assert (await s.media.get(rows[0].payload["media_id"])).data == b.data
+    for changed in (
+        replace(scope, account="other"),
+        replace(scope, link=scope.link + 1),
+        replace(scope, owner="other"),
+    ):
+        with use_scope(changed), upload_scope():
+            assert not await s.events.recent_uploads()
+            assert await s.media.get(rows[0].payload["media_id"]) is None
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_direct_whatsapp_upload_never_runs_caption(chat, db):
+    wa, b, kit, writes = chat
+    s = wa.sync
+    kit.loop._events = s.events
+    provider = FakeProvider([])
+    kit.loop._providers = FakeRegistry(provider)
+    kit.loop._attachments = AttachmentProcessor(kit.loop._providers, s.events, media=s.media)
+    prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+    for i in range(2):
+        await s.receive(
+            wa.access,
+            incoming(wa, str(i), prefix + "approve", flags=["caption"], attachments=[file(b.data)]),
+        )
+        await kit.loop._tick()
+    assert not provider.calls and not writes
+    assert len(b.sent) == 2 and all("File saved" in m.text for m in b.sent)
+    assert await db.fetchval("SELECT count(*) FROM media_blobs") == 1
+    assert await db.fetchval("SELECT count(*) FROM whatsapp_messages") == 0
+    provider.turns.append(Turn(text="It's a text file."))
+    await s.receive(wa.access, incoming(wa, "next", prefix + "What is this?"))
+    await kit.loop._tick()
+    assert b.data.decode() in provider.calls[0][1][-1].text

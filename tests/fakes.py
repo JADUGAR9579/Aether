@@ -23,6 +23,18 @@ from aether.scope import RecallScope, eligible, scope_key
 from aether.tools.result import ToolOutcome
 
 
+def triage_turn(decision: str) -> Turn:
+    return Turn(
+        tool_calls=[
+            ToolCall(
+                id="t1",
+                name="decide_message",
+                arguments={"decision": decision, "reason": "test"},
+            )
+        ]
+    )
+
+
 class FakeProvider:
     """Scripted provider: returns turns[i] on the i-th complete() call.
 
@@ -614,6 +626,9 @@ class FakeEventStore:
 
     async def max_id(self) -> int:
         return max(self.events, default=0)
+
+    async def recent_uploads(self):
+        return [event for event in self.events.values() if event.kind.startswith("shared_")]
 
     async def recent(self, limit: int = 50, offset: int = 0) -> list[Event]:
         rows = [self.events[i] for i in sorted(self.events, reverse=True)]

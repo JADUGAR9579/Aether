@@ -284,6 +284,22 @@ WhatsApp only. Rebuild using the [deployment instructions](../../DEPLOYMENT.md#w
 on the target system and restart Aether. Check **Apps & Permissions**
 separately from the service health check.
 
+If messages stop reaching Aether, check that the service is awake. Open
+**Apps & Permissions → WhatsApp → Configure**. Wait for **On** before sending
+a new request. Aether retries if WhatsApp does not start live delivery within
+about a minute. If a previous instance stopped abruptly, its connection can
+stay reserved for up to three minutes (twenty for an older build). Don't
+disconnect just to clear this wait.
+
+Aether reconnects automatically after a dropped connection. During reconnection,
+the bridge can hold up to 64 new live messages while it checks chat access.
+Commands delivered as offline history never run. Once connected, send a new
+`/a /status` in **Message yourself** from your phone or a linked device on a
+personal account. If Aether still asks for your main phone, rebuild the bridge
+and restart Aether. For a dedicated account, send `/status` from the verified
+owner. Check the panel before repeating a request that could send a message
+or change data.
+
 If access must end, disconnect in Apps & Permissions. If logout cannot be
 confirmed, remove the device in WhatsApp under **Linked devices**. Queued
 messages are canceled. Check any unconfirmed sends in the conversation.

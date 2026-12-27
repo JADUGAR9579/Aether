@@ -11,7 +11,7 @@ import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
-from fakes import FakeProvider
+from fakes import FakeProvider, triage_turn
 from test_agent_loop import LoopKit, _event, _msg, _register_poll
 
 from aether.config import MCPServerConfig, PollTool
@@ -100,7 +100,8 @@ async def test_an_idle_queue_still_polls_first() -> None:
                             arguments={"content": "saw the mail"},
                         )
                     ]
-                )
+                ),
+                triage_turn("send"),
             ]
         )
     )
@@ -153,7 +154,8 @@ async def test_unprompted_scoring_stays_inline_for_the_interruption_budget() -> 
                             arguments={"content": "worth mentioning"},
                         )
                     ]
-                )
+                ),
+                triage_turn("send"),
             ]
         )
     )

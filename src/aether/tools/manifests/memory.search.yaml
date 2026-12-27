@@ -5,5 +5,5 @@ risk: read
 decision: allow
 provenance: none
 core: true
-summary: Search Aether's cross-app memory.
+summary: Search memories, documents and past conversations.
 background: true

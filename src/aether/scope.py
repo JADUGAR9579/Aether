@@ -10,7 +10,7 @@ import json
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 
 from .memory.access import revision
@@ -88,6 +88,25 @@ def use_scope(
         _model.reset(active)
 
 
+@contextmanager
+def upload_scope():
+    """Use the link's lifetime for owner files, not the current socket lease.
+
+    Both lease and permission counters rotate on reconnect. Keep the live
+    guard for those checks; persist only across the same account, owner,
+    conversation and enrolled link. Never change the general chat scope.
+    """
+    current = current_scope()
+    if not current or current.surface != "whatsapp":
+        yield
+        return
+    token = _scope.set(replace(current, generation="owner-files-v1", permission=0))
+    try:
+        yield
+    finally:
+        _scope.reset(token)
+
+
 async def require_access() -> None:
     check = _check.get()
     if check is not None and not await check():
@@ -112,7 +131,7 @@ def visible_event(event) -> bool:
 def owner_source(source, kind=""):
     return (
         bool(source)
-        and source not in {"telegram", "discord", "whatsapp", "delivery"}
+        and source not in {"telegram", "discord", "whatsapp", "whatsapp_upload", "delivery"}
         and kind != "chat_message"
     )
 

@@ -5,14 +5,14 @@ needed ... well below your bar for a ping", a digest produced "I'm not
 pinging you about it", and a failed write produced "no response needed -
 already reported". Those are decisions, not messages.
 
-The contract here is structural: a proactive turn can reach the user only
-through the one send or the one ask, and quiet hours hold a low-urgency note
-and batch it rather than blocking the offer.
+Triage covers every feed proposal. Quiet hours hold a low-urgency note
+only after the agent has decided it is worth sending.
 """
 
 from __future__ import annotations
 
-from fakes import FakeProvider, held_texts
+import pytest
+from fakes import FakeProvider, FakeSurfaceConnector, FakeTranscript, held_texts, triage_turn
 from test_agent_loop import LoopKit, _event, _msg
 
 from aether.config import AgentConfig, AppConfig
@@ -21,18 +21,6 @@ from aether.llm.types import ToolCall, Turn
 
 def _notify(text: str) -> Turn:
     return Turn(tool_calls=[ToolCall(id="n1", name="notify_user", arguments={"content": text})])
-
-
-def _triage(decision: str) -> Turn:
-    return Turn(
-        tool_calls=[
-            ToolCall(
-                id="t1",
-                name="decide_message",
-                arguments={"decision": decision, "reason": "test"},
-            )
-        ]
-    )
 
 
 def _offered(provider: FakeProvider, call_index: int = 0) -> set[str]:
@@ -46,7 +34,7 @@ def _offered(provider: FakeProvider, call_index: int = 0) -> set[str]:
 
 async def test_a_proactive_turn_that_returns_free_text_delivers_nothing() -> None:
     provider = FakeProvider(
-        [Turn(text="no reply needed - well below your bar for a ping"), _triage("internal")]
+        [Turn(text="no reply needed - well below your bar for a ping"), triage_turn("internal")]
     )
     kit = LoopKit(provider)
     kit.events.events[1] = _event(1)
@@ -63,7 +51,7 @@ async def test_a_proactive_turn_that_returns_free_text_delivers_nothing() -> Non
 
 async def test_a_useful_free_text_message_is_delivered_after_triage() -> None:
     note = "The invoice is due tomorrow — want me to draft the reply?"
-    provider = FakeProvider([Turn(text=note), _triage("send")])
+    provider = FakeProvider([Turn(text=note), triage_turn("send")])
     kit = LoopKit(provider)
     kit.events.events[1] = _event(1)
 
@@ -79,16 +67,46 @@ async def test_a_useful_free_text_message_is_delivered_after_triage() -> None:
     assert "internal" not in payload
 
 
-async def test_a_terminal_notify_is_not_triaged() -> None:
-    provider = FakeProvider([_notify("the note")])
-    kit = LoopKit(provider)
+@pytest.mark.parametrize(
+    "note",
+    [
+        "No new message required.",
+        "No new action needed for the Reddit notification.",
+        "[No message needed for routine promotional email]",
+        "You received a promotional email [E110], but no reply or action is needed.",
+    ],
+)
+async def test_a_terminal_send_cannot_bypass_triage(note):
+    provider = FakeProvider([Turn(tool_calls=[ToolCall("n", "message__send", {"text": note})])])
+    kit = LoopKit(provider, config=AppConfig(agent=AgentConfig(quiet_hours="00:00-00:00")))
     kit.events.events[1] = _event(1)
-
     await kit.loop._tick()
-
-    assert kit.connector.sent == ["the note"]
     assert len(provider.calls) == 1
-    assert "triage" not in kit.traces.created[-1]["payload"]
+    assert kit.connector.sent == []
+    assert await held_texts(kit.loop) == []
+    assert kit.traces.created[-1]["payload"]["outcome"] == "none"
+
+
+async def test_routine_feed_send_still_requires_a_positive_decision():
+    provider = FakeProvider([_notify("There is a new job listing."), triage_turn("internal")])
+    kit = LoopKit(provider)
+    await kit.loop._turn([], [_event(1)])
+    assert _offered(provider, 1) == {"decide_message"}
+    assert kit.connector.sent == []
+
+
+async def test_requested_status_is_not_a_feed_message():
+    kit = LoopKit(FakeProvider([Turn(text="No reply needed.")]))
+    kit.loop.submit_message(_msg("Do I need to reply?"))
+    await kit.loop._tick()
+    assert kit.connector.sent == ["No reply needed."]
+
+
+async def test_a_failed_terminal_triage_never_sends():
+    kit = LoopKit(FakeProvider([_notify("some note"), Turn(text="send")]))
+    await kit.loop._turn([], [_event(1)])
+    assert kit.connector.sent == []
+    assert not kit.traces.created[-1]["payload"]["triage"]["delivered"]
 
 
 async def test_a_failed_triage_keeps_the_note_internal() -> None:
@@ -186,10 +204,11 @@ async def test_one_send_is_a_proactive_note_when_unprompted() -> None:
                     ToolCall(
                         id="s1",
                         name="message__send",
-                        arguments={"text": "the invoice is due tomorrow"},
+                        arguments={"text": "the invoice is due tomorrow [E110]"},
                     )
                 ]
-            )
+            ),
+            triage_turn("send"),
         ]
     )
     kit = LoopKit(provider)
@@ -212,7 +231,7 @@ async def test_the_old_mid_turn_note_tool_is_never_offered() -> None:
     assert "send_chat_message" not in _offered(solicited)
     assert "message__send" in _offered(solicited)
 
-    unprompted = FakeProvider([Turn(text="ok"), _triage("internal")])
+    unprompted = FakeProvider([Turn(text="ok"), triage_turn("internal")])
     kit = LoopKit(unprompted)
     kit.events.events[1] = _event(1)
     await kit.loop._tick()
@@ -227,7 +246,7 @@ async def test_the_old_mid_turn_note_tool_is_never_offered() -> None:
 
 
 async def test_a_proactive_send_in_quiet_hours_is_held_then_batched() -> None:
-    provider = FakeProvider([_notify("saw the mail")])
+    provider = FakeProvider([_notify("saw the mail"), triage_turn("send")])
     kit = LoopKit(provider, config=AppConfig(agent=AgentConfig(quiet_hours="00:00-23:59")))
     kit.events.events[1] = _event(1, salience=0.0)
 
@@ -248,7 +267,7 @@ async def test_a_proactive_send_in_quiet_hours_is_held_then_batched() -> None:
 
 
 async def test_an_urgent_note_breaks_quiet_hours_immediately() -> None:
-    provider = FakeProvider([_notify("prod is down — on it")])
+    provider = FakeProvider([_notify("prod is down — on it"), triage_turn("send")])
     kit = LoopKit(provider, config=AppConfig(agent=AgentConfig(quiet_hours="00:00-23:59")))
     kit.events.events[1] = _event(1, salience=9.0)
 
@@ -259,8 +278,6 @@ async def test_an_urgent_note_breaks_quiet_hours_immediately() -> None:
 
 
 async def test_private_reply_only_reaches_requesting_chat():
-    from fakes import FakeSurfaceConnector
-
     kit = LoopKit(FakeProvider([Turn(text="private-marker")]))
     kit.connector.name = "telegram"
     other = FakeSurfaceConnector("discord")
@@ -311,8 +328,6 @@ async def test_only_the_exact_reviewed_capture_can_repeat():
 
 
 async def test_held_private_note_keeps_its_destination():
-    from fakes import FakeSurfaceConnector
-
     kit = LoopKit(None, config=AppConfig(agent=AgentConfig(quiet_hours="00:00-23:59")))
     other = FakeSurfaceConnector("discord")
     kit.loop._surfaces.connectors.append(other)
@@ -324,9 +339,7 @@ async def test_held_private_note_keeps_its_destination():
 
 
 async def test_proactive_private_note_skips_unenrolled_destination():
-    from fakes import FakeSurfaceConnector
-
-    kit = LoopKit(FakeProvider([_notify("private-marker")]))
+    kit = LoopKit(FakeProvider([_notify("private-marker"), triage_turn("send")]))
     other = FakeSurfaceConnector("discord")
     kit.loop._surfaces.connectors.append(other)
     kit.events.events[1] = _event(1)
@@ -375,3 +388,76 @@ async def test_direct_image_generation_runs_without_a_second_prompt():
         result = await kit.loop.execute_tool(ToolCall("a", "media__generate", {"prompt": "a tree"}))
     assert result.status == "ok", result.content
     assert not kit.approvals.created
+
+
+@pytest.mark.parametrize(
+    "proposal",
+    [
+        _notify("Pay [invoice] by 5 [E117]."),
+        Turn(text="Pay [invoice] by 5 ([P2], [E110])."),
+        Turn(text="Pay [invoice] by 5 [E110 | Mail | yesterday]."),
+    ],
+)
+async def test_clean_feed_text_is_triaged_before_quiet_hours(proposal):
+    provider = FakeProvider([proposal, triage_turn("send")])
+    kit = LoopKit(provider, config=AppConfig(agent=AgentConfig(quiet_hours="00:00-00:00")))
+    await kit.loop._turn([], [_event(1)])
+    assert "Pay [invoice] by 5." in provider.calls[1][1][0].text
+    assert await held_texts(kit.loop) == ["Pay [invoice] by 5."]
+
+
+async def test_source_only_notes_stay_internal_and_ask_options_are_cleaned():
+    question = Turn(
+        tool_calls=[
+            ToolCall(
+                "ask",
+                "message__ask",
+                {"question": "Which date [E11]?", "options": ["Friday [P2]", "Monday"]},
+            )
+        ]
+    )
+    kit = LoopKit(FakeProvider([_notify("[E110]."), question, triage_turn("send")]))
+    await kit.loop._turn([], [_event(1)])
+    assert not kit.connector.sent
+    await kit.loop._turn([], [_event(2)])
+    assert len(kit.connector.sent) == 1
+    assert "Which date?" in kit.connector.sent[0] and "Friday" in kit.connector.sent[0]
+    assert "[" not in kit.connector.sent[0]
+
+
+async def test_feed_replay_without_history_is_per_destination_and_allows_changed_facts():
+    notes = ["Call at 4 [E110].", "The call starts at 4.", "Call at 4 [E117].", "Call at 5."]
+    kit = LoopKit(FakeProvider([t for n in notes for t in (_notify(n), triage_turn("send"))]))
+    await kit.loop._turn([], [_event(1)])
+    other = FakeSurfaceConnector("discord")
+    kit.loop._config.messaging.discord.owner_id = 1
+    kit.loop._surfaces.connectors.append(other)
+    await kit.loop._turn([], [_event(2)])
+    assert kit.connector.sent == ["Call at 4."]
+    assert other.sent == ["The call starts at 4."]
+    kit.loop._surfaces.connectors.remove(other)
+    changed = _event(3)
+    changed.payload["result"] = "new poll"
+    await kit.loop._turn([], [changed])
+    assert kit.connector.sent == ["Call at 4."]
+    await kit.loop._turn([], [changed])
+    assert kit.connector.sent == ["Call at 4.", "Call at 5."]
+
+
+async def test_feed_replay_does_not_mark_failed_sends_or_suppress_time_changes():
+    from unittest.mock import AsyncMock
+
+    history = FakeTranscript([{"direction": "out", "text": "Call at 4.", "surface": "telegram"}])
+    kit = LoopKit(
+        FakeProvider(
+            [_notify("Call at 5."), triage_turn("send"), _notify("Call at 5."), triage_turn("send")]
+        ),
+        transcript=history,
+    )
+    send = kit.connector.send_to_user
+    kit.connector.send_to_user = AsyncMock(return_value=None)
+    await kit.loop._turn([], [_event(1)])
+    kit.connector.send_to_user.assert_awaited_once()
+    kit.connector.send_to_user = send
+    await kit.loop._turn([], [_event(1)])
+    assert kit.connector.sent == ["Call at 5."]

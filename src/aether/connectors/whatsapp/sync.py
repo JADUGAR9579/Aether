@@ -4,9 +4,11 @@ import asyncio
 import base64
 import hashlib
 import heapq
+import logging
 import re
 import time
 from collections import deque
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,16 +16,44 @@ from ...media.store import MediaStoreFull, sniff_media_type
 from ...memory import storage
 from ...memory.enrich import heuristic_floor
 from ...memory.events import IngestResult
+from ...memory.lexical import tokenize
 from ...whatsapp_identity import direct, number, phone
 from ..attachments import MAX_ATTACHMENT_BYTES, scoped_document
+from ..base import Attachment, classify_attachment
 from .access import Access, group_key, group_label, verified
 from .pairing import PairError, masked
-from .protocol import Conversation, Fetch, Idle, Message, Older, Page, Poll, ProtocolError, Transfer
+from .protocol import (
+    Conversation,
+    Fetch,
+    Idle,
+    Message,
+    Older,
+    Page,
+    Poll,
+    ProtocolError,
+    Status,
+    Transfer,
+)
 from .store import Progress, StaleSession, message_identity
+
+log = logging.getLogger("aether.connectors.whatsapp")
+
+SELF_CHAT_NOTICES = {
+    "delayed": "WhatsApp delivered a request late. Send a new request when connected.",
+    "linked_device": "Reinstall Aether to update WhatsApp support for linked devices.",
+    "caption": "Reply to the file with /a and your question instead of using a caption.",
+    "unverified": "Aether could not verify the request. Send a new request in Message yourself.",
+    "unsupported": "Send a new text request without forwarding, editing or disappearing messages.",
+    "unreadable": "Aether could not read a message in Message yourself. Check Linked devices in WhatsApp.",
+}
 
 
 def conversation(item):
     return Conversation(account=item.account, chat=item.chat, chat_type=item.chat_type)
+
+
+def _filename(name):
+    return re.sub(r"[^\w .-]", "_", re.split(r"[/\\]", name)[-1]).strip(". ")[:120] or "Attachment"
 
 
 def pressure():
@@ -34,6 +64,31 @@ def pressure():
         )
     except (OSError, ValueError):
         return False
+
+
+def _excerpt(text, limit):
+    if len(text) <= limit:
+        return text
+    half = (limit - 3) // 2
+    return text[:half] + " … " + text[-half:]
+
+
+@dataclass(frozen=True, repr=False)
+class Exchange:
+    """One delivered owner exchange, never a fresh request or authorization."""
+
+    request_id: str
+    reply_id: str
+    question: str
+    answer: str
+    quote_id: str = ""
+    quote: str = ""
+    sender: str = "unknown"
+    background: tuple[str, ...] = ()
+    checked: tuple[str, ...] = ()
+
+    def matches(self, ref):
+        return bool(ref) and ref in (self.request_id, self.reply_id)
 
 
 class Sync:
@@ -54,30 +109,81 @@ class Sync:
         self.media_worker = None
         self.retained = None
         self.version = 0
-        self.dialogue = deque(maxlen=8)
+        self.dialogue: deque[Exchange] = deque(maxlen=8)
+        self._dialogue_revision = None
         self.established = set()
         self.gap = False
         self.paused = False
         events.whatsapp = media.whatsapp = self
 
-    def previous_reply(self, ref):
-        for _, message_id, question, answer in self.dialogue:
-            if message_id == ref:
-                return answer or f"Private answer to: {question}"
-        return ""
+    def previous_reply(self, ref) -> str | None:
+        # An empty answer identifies a known private exchange, not its content.
+        for turn in self.dialogue:
+            if turn.reply_id == ref:
+                return turn.answer
+        return None
+
+    def remember(self, message, reply_id, answer, *, background, checked):
+        if self._dialogue_revision != message.memory_revision:
+            self.dialogue.clear()
+            self._dialogue_revision = message.memory_revision
+        self.dialogue.append(
+            Exchange(
+                message.message_id,
+                reply_id,
+                _excerpt(message.text, 1200),
+                _excerpt(answer, 1200),
+                message.reply_to_id,
+                _excerpt(message.reply_to_text, 1600),
+                message.reply_sender,
+                tuple(sorted(background)),
+                tuple(sorted(checked)),
+            )
+        )
+
+    def conversation(self, message):
+        """Keep complete exchanges together. A direct reply selects its thread."""
+        if self._dialogue_revision != message.memory_revision:
+            self.dialogue.clear()
+            self._dialogue_revision = message.memory_revision
+        turns = list(self.dialogue)
+        if message.reply_to_id:
+            ref = message.reply_to_id
+            thread = []
+            for turn in reversed(turns):
+                if turn.matches(ref):
+                    thread.append(turn)
+                    ref = turn.quote_id
+                    if not ref:
+                        break
+            return list(reversed(thread))
+        if len(turns) <= 4:
+            return turns
+        # Reserve the newest exchanges for conversational continuity. A named
+        # topic can bring an older exchange back into the limited prompt.
+        terms = set(tokenize(message.text))
+
+        def overlap(turn):
+            return len(terms.intersection(tokenize(f"{turn.question} {turn.quote} {turn.answer}")))
+
+        older = max(reversed(turns[:-3]), key=overlap)
+        return [older, *turns[-3:]]
+
+    def invalidate_history(self):
+        self.version += 1
+        self.dialogue.clear()
 
     def start(self, access):
         self.retained = access
         self.paused = False
-        self.status = "Checking available WhatsApp history."
+        self.status = None
         self.gap = False
         self.worker = asyncio.create_task(self.run(access))
         self.media_worker = asyncio.create_task(self.downloads(access))
         self.wake.set()
 
     def stop(self, *, outage=False):
-        self.version += 1
-        self.dialogue.clear()
+        self.invalidate_history()
         self.established.clear()
         for task in (self.worker, self.media_worker):
             if task and not task.cancelling():
@@ -290,7 +396,7 @@ class Sync:
         count = 0
         async with self.pool.acquire() as conn, conn.transaction():
             await storage.lock_messages(conn)
-            self.version += 1
+            self.invalidate_history()
             before = 2**63 - 1
             while batch := await storage.whatsapp_rows(conn, before):
                 for row in batch:
@@ -392,7 +498,7 @@ class Sync:
             and (
                 msg.body.strip().lower() in ("approve", "deny", "details", "revise", "discard")
                 or msg.reply_author == binding.account
-                and self.previous_reply(msg.reply_id)
+                and self.previous_reply(msg.reply_id) is not None
             )
         ):
             return IngestResult(False, "private")
@@ -402,7 +508,11 @@ class Sync:
         live = (
             msg.origin == "live"
             and time.time() - 120 <= msg.timestamp <= time.time() + 10
-            and msg.device == ("primary" if outgoing else "external")
+            and (
+                msg.device == ("primary" if outgoing else "external")
+                or personal
+                and msg.device == "linked"
+            )
         )
         edited = "edited" in flags or bool(msg.edited_at)
         imported = not live or edited
@@ -416,7 +526,7 @@ class Sync:
                 conn, tag=tag, source=self.cipher.blind_token("source", "whatsapp")
             )
             if deleted or (row and edited):
-                self.version += 1
+                self.invalidate_history()
             if (
                 row
                 and not deleted
@@ -501,9 +611,16 @@ class Sync:
                 self.owner
                 and live
                 and not edited
-                and not flags & {"forwarded", "decision", "caption"}
-                and msg.body
-                and not msg.attachments
+                and not flags & {"forwarded", "decision"}
+                and (
+                    (msg.body and not msg.attachments and "caption" not in flags)
+                    or (
+                        msg.attachments
+                        and flags == {"caption"}
+                        and not msg.reply_id
+                        and (not personal or re.match(r"^/a(?:\s|$)", msg.body))
+                    )
+                )
             ):
                 await self.owner(msg)
             return IngestResult(False, "private")
@@ -591,11 +708,15 @@ class Sync:
                 if entry.continuation and access.allows(chat, access.generation, access.permission):
                     chats[entry.chat] = None
             while access.active:
-                paused = self.defer_history()
+                paused = self.link.state != "ready" or self.defer_history()
                 result = await self.request(
                     access, Poll(account=access.scope.account, history=not paused)
                 )
                 if isinstance(result, Message):
+                    # A live request may beat the first idle poll. Open the owner
+                    # route before persisting it, never for an offline replay.
+                    if result.origin == "live" and result.account == access.scope.account:
+                        self.link.mark_live(access)
                     await self.receive(access, result)
                 elif isinstance(result, Page):
                     progress = await self.page(access, result)
@@ -605,7 +726,20 @@ class Sync:
                         and (result.chat, progress.continuation) not in requested
                     ):
                         chats[result.chat] = None
+                elif (
+                    isinstance(result, Status)
+                    and result.state == "reconnecting"
+                    and result.error == "temporary"
+                    and result.account == access.scope.account
+                ):
+                    self.link.failed.set()
+                    return
                 elif isinstance(result, Idle):
+                    if result.live:
+                        self.link.mark_live(access)
+                    if result.notice and access.scope.mode == "personal":
+                        self.link.problem = SELF_CHAT_NOTICES[result.notice]
+                        log.warning("WhatsApp: %s", self.link.problem)
                     if result.receipts and self.link.delivery:
                         self.link.delivery.start()
                     if result.gap:
@@ -641,8 +775,9 @@ class Sync:
                         await asyncio.sleep(0.25)
                 else:
                     raise ProtocolError
-        except Exception:
+        except Exception as error:
             if access.active:
+                log.warning("WhatsApp receive loop stopped (%s).", type(error).__name__)
                 self.link.failed.set()
 
     async def downloads(self, access):
@@ -671,6 +806,64 @@ class Sync:
         except Exception:
             if access.active:
                 self.link.failed.set()
+
+    async def owner_file(self, msg):
+        """Fetch one verified owner upload or quoted file, separate from chat history."""
+        access = self.link.access
+        chat = conversation(msg)
+        async with self.transfer:
+            self.check(access)
+            if not await self.authorized():
+                raise StaleSession
+            item = msg.attachments[0] if msg.attachments else msg.quote.file
+            data = await self._fetch_bytes(access, chat, item.model_dump())
+            if not data:
+                return None
+            mime = sniff_media_type(data)
+            name = _filename(item.filename)
+            return Attachment(classify_attachment(name, mime), name, mime, bytes(data))
+
+    async def _fetch_bytes(self, access, wire, item):
+        """Caller holds the transfer lock. Verify every chunk and the complete file."""
+        if (item["size"] or 0) > MAX_ATTACHMENT_BYTES:
+            return b""
+        data = bytearray()
+        try:
+            async with asyncio.timeout(90):
+                while True:
+                    self.check(access, wire if wire.chat_type != "self" else None)
+                    part = await self.request(
+                        access, Fetch(**wire.model_dump(), ref=item["ref"], offset=len(data))
+                    )
+                    if isinstance(part, Idle):
+                        if part.busy:
+                            await asyncio.sleep(0.1)
+                            continue
+                        return b""
+                    if (
+                        not isinstance(part, Transfer)
+                        or part.kind != "media"
+                        or conversation(part) != wire
+                        or part.ref != item["ref"]
+                    ):
+                        raise ProtocolError
+                    chunk = base64.b64decode(part.chunk, validate=True)
+                    if (
+                        not chunk
+                        or len(chunk) != part.byte_count
+                        or len(data) + len(chunk) > MAX_ATTACHMENT_BYTES
+                    ):
+                        return b""
+                    data.extend(chunk)
+                    if part.end:
+                        break
+        except (ValueError, TimeoutError):
+            return b""
+        if (item["size"] and len(data) != item["size"]) or hashlib.sha256(data).hexdigest() != item[
+            "digest"
+        ]:
+            return b""
+        return data
 
     async def download(self, access, row):
         async with self.transfer:
@@ -717,50 +910,10 @@ class Sync:
                 ):
                     payload["file"] = "Unavailable"
                     item = None
-            data = bytearray()
-            try:
-                async with asyncio.timeout(90):
-                    while item:
-                        self.check(access, chat)
-                        part = await self.request(
-                            access, Fetch(**wire.model_dump(), ref=item["ref"], offset=len(data))
-                        )
-                        if isinstance(part, Idle):
-                            if part.busy:
-                                await asyncio.sleep(0.1)
-                                continue
-                            raise ValueError
-                        if (
-                            not isinstance(part, Transfer)
-                            or part.kind != "media"
-                            or conversation(part) != wire
-                            or part.ref != item["ref"]
-                        ):
-                            raise ProtocolError
-                        chunk = base64.b64decode(part.chunk, validate=True)
-                        if (
-                            not chunk
-                            or len(chunk) != part.byte_count
-                            or len(data) + len(chunk) > MAX_ATTACHMENT_BYTES
-                        ):
-                            raise ValueError
-                        data.extend(chunk)
-                        if part.end:
-                            break
-                if item and (
-                    (item["size"] and len(data) != item["size"])
-                    or hashlib.sha256(data).hexdigest() != item["digest"]
-                ):
-                    raise ValueError
-            except (ValueError, TimeoutError):
-                data.clear()
+            data = await self._fetch_bytes(access, wire, item) if item else b""
+            if item and not data:
                 payload["file"] = "Unavailable"
-            name = (
-                re.sub(
-                    r"[^\w .-]", "_", re.split(r"[/\\]", item["filename"] if item else "")[-1]
-                ).strip(". ")[:120]
-                or "Attachment"
-            )
+            name = _filename(item["filename"] if item else "")
             if data:
                 self.check(access, chat)
                 current = await storage.whatsapp_message(self.pool, event_id=row["id"])

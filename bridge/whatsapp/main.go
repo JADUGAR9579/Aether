@@ -52,6 +52,7 @@ type bridge struct {
 	scope         *scope
 	stream        *stream
 	fresh         atomic.Bool
+	stalled       atomic.Bool
 	early         *stream
 	bootstrap     *enrollmentKeys
 	session       *pendingStore
@@ -114,6 +115,27 @@ func (b *bridge) status(state, category string) error {
 
 func (b *bridge) matches(h header) bool {
 	return h.Generation == b.current.Generation && *h.Permission == *b.current.Permission
+}
+
+func (b *bridge) connectionEvent(event any) {
+	switch e := event.(type) {
+	case *events.OfflineSyncCompleted:
+		b.fresh.Store(true)
+	case *events.Disconnected:
+		b.fresh.Store(false)
+	case *events.KeepAliveTimeout:
+		// Auto-reconnect is disabled: the parent owns the lease and retries.
+		if e.ErrorCount >= 2 {
+			b.stalled.Store(true)
+		}
+	case *events.KeepAliveRestored:
+		b.stalled.Store(false)
+	}
+}
+
+func (b *bridge) needsReconnect() bool {
+	// The authenticated flag can stay set after the websocket closes.
+	return b.session != nil && (!b.client.IsConnected() || !b.client.IsLoggedIn() || b.stalled.Load())
 }
 
 func (b *bridge) run() error {
@@ -202,15 +224,7 @@ func (b *bridge) run() error {
 				return b.status("needs_pairing", "invalid_session")
 			}
 			if b.bootstrap != nil {
-				b.client.AddEventHandler(func(evt any) {
-					switch evt.(type) {
-					case *events.OfflineSyncCompleted:
-						b.fresh.Store(true)
-					case *events.Disconnected:
-						b.fresh.Store(false)
-					}
-				})
-				b.holdHistory()
+				b.listenBeforeConnect()
 				if err = b.connect(); err != nil {
 					if b.session.revoked() {
 						return b.status("needs_pairing", "revoked")
@@ -235,7 +249,7 @@ func (b *bridge) run() error {
 			if err = b.flush(); err != nil {
 				return err
 			}
-			if b.session != nil && !b.client.IsLoggedIn() {
+			if b.needsReconnect() {
 				return b.status("reconnecting", "temporary")
 			}
 			err = b.status("disconnected", "")

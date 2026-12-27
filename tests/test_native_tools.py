@@ -862,14 +862,13 @@ async def test_workspace_tools_register_only_when_wired(db) -> None:
     assert bare.registry.get("workspace_read") is None
 
     wired = NativeKit(workspace=await _workspace(db))
-    assert wired.count == 13
+    assert wired.count == 12
     for name in (
         "workspace_read",
         "workspace_search",
         "workspace_remember",
         "workspace_rewrite",
         "workspace_promote",
-        "workspace_finish_bootstrap",
     ):
         assert wired.registry.get(name) is not None, name
 
@@ -880,7 +879,9 @@ async def test_workspace_read_returns_scaffolded_files(db) -> None:
     out = await kit.run("workspace_read", {"file": "identity"})
     assert "Name: Aether" in out
 
-    assert "hasn't been introduced" in await kit.run("workspace_read", {"file": "bootstrap"})
+    assert "Personal setup is available in chat" in await kit.run(
+        "workspace_read", {"file": "bootstrap"}
+    )
     assert await kit.run("workspace_read", {"file": ""}) == ("file: Provide a non-empty value.")
 
 
@@ -978,11 +979,9 @@ async def test_workspace_rewrite_refuses_secrets(db) -> None:
 
 
 @pytest.mark.integration
-async def test_workspace_finish_bootstrap_removes_the_marker(db) -> None:
+async def test_model_cannot_finish_the_owners_setup(db) -> None:
     kit = NativeKit(workspace=await _workspace(db))
-    assert await kit.run("workspace_finish_bootstrap", {}) == "First-run setup marked complete."
-    assert await kit.run("workspace_finish_bootstrap", {}) == "No first-run setup was pending."
-    assert await kit.run("workspace_read", {"file": "bootstrap"}) == "bootstrap is empty."
+    assert kit.registry.get("workspace_finish_bootstrap") is None
 
 
 class FakeWebTools:

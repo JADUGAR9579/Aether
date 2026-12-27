@@ -375,6 +375,88 @@ binding start with fresh conversation context. Do not downgrade to an older
 reader that ignores these boundaries. Isolation does not erase stored records,
 undo completed actions or retract data already sent to a provider.
 
+#### Owner uploads
+
+A confirmed owner upload uses the encrypted media store and a scoped file event.
+WhatsApp uploads are separate from mirrored messages: file access follows the
+owner, account, chat and enrolled link, not the rotating socket generation or
+permission counter. The current live guard still verifies access. Memory revision
+changes prevent reuse of older context. Telegram and Discord keep their existing
+account-bound scopes. The same bytes in the same file scope reuse the blob.
+
+Conversation retrieval checks up to 16 recent visible uploads in the resident
+event index, rebuilt from PostgreSQL at startup. The current message or selected
+reply takes precedence over filename, prior exchange and content matches. At most
+two excerpts of 3,200 characters each accompany a follow-up, as untrusted data.
+Raw files and file-derived answers are not inserted in WhatsApp exchange memory.
+
+#### Conversation-aware search
+
+On WhatsApp, Telegram and Discord, the current request controls the operation.
+A quote or an earlier question from the same permitted conversation can supply
+a search hint for a short follow-up. Hints do not authorize actions, resolve
+approval targets or enter the shared rewrite cache. The scoped work allocator
+uses only questions that fit its authorized context. A new subject can replace
+the hint. Explicit searches remain independent of the automatic context.
+
+With `memory.query_pipeline` enabled, keyword and optional semantic retrieval
+share that topic. For each turn Aether considers up to 100 recent in-memory
+records and directly matching indexed records. It can follow one link through
+a shared project, repository, issue key or document URL. A shared person needs
+a matching topic term as well. Matches retain their sources and timestamps;
+they suggest context, not a confirmed relationship or proof of current status.
+No separate graph database, persistent relationship rows or extra model call
+are needed to select these links. This cannot find information the connectors
+have not supplied. A fresh check still uses a connected app when available.
+
+#### Weekly conversation sessions
+
+The ordinary owner chat path groups eligible `chat_messages` by the Monday
+of their local calendar week (`memory.default_timezone`). This is a logical
+view, not an expiry policy. Changing the time zone changes the grouping.
+Incoming Telegram and Discord rows use the platform send time when available;
+older rows and outgoing replies use recording time. There is no weekly job,
+summary, duplicate transcript or model call at the boundary.
+
+The recent window crosses weeks: up to four exchanges (one for a greeting),
+eight messages and roughly 6,000 characters, reduced when other inputs need
+space. A long last exchange is excerpted. The current request and explicit
+quote stay separate. Automatic memory retrieval, the optional scoped work
+allocator and the separate WhatsApp path keep their own rules.
+
+WhatsApp keeps up to eight delivered exchanges in the current connection,
+not in the weekly transcript. Each includes the request and reply IDs, bounded
+text, quote attribution and separate labels for available app background and
+successful reads. A direct reply follows the linked exchanges. Otherwise the
+window favors the latest three exchanges and a fourth selected by topic overlap,
+breaking ties by recency. It drops whole older exchanges to fit the prompt.
+Reconnecting, permission changes and history invalidation clear the window.
+
+When a WhatsApp turn has a quote or prior conversation, the first offer lets
+the model answer, clarify or request the full tools. The last option starts a
+normal proposal round with the same history, preferences and time. A routing
+proposal cannot run an action. Both calls count toward usage and share the
+turn timeout. No extra model call is needed for a direct answer.
+
+On an owner turn, `memory_search` accepts `source` (`auto`, `memory` or
+`conversation`). Automatic lookup routes chat questions to the transcript and
+can fall back to it after a general memory miss. Explicit chat filters never
+fall back to unrestricted results. Supply a topic, a double-quoted phrase,
+or just `start` or `end`. Date bounds include both calendar days; timestamp
+ranges include the start and exclude the end. Offset-free times are local.
+“Last week” means the previous Monday through Sunday, not a rolling seven days.
+
+`chat/ws.py` streams time-filtered rows in batches within the verified chat.
+`chat/search.py` ranks by term matches, exact wording and, when available,
+semantic matches to already indexed incoming messages. Replies are searched
+locally by wording, not sent to an embedding service. Chronological and date-only
+lookups can stop early; undated topic searches may scan the entire scoped archive.
+Results include up to five matching exchanges by default (maximum ten), with
+one linked counterpart inside the same window, in about 4,000 characters.
+An orphaned reply is not a search result. Excerpts are references, not permission
+to act or confirmation of a current fact. Forgetting a verified exchange removes
+both sides from the transcript. Older unbound history remains excluded.
+
 #### Query-time retrieval
 
 Retrieval is one pipeline, controlled by `memory.query_pipeline`. It is **on by
@@ -517,6 +599,35 @@ or the meaning of a number.
 
 `src/aether/workspace/` is a separate, smaller Markdown layer for identity, tone,
 preferences, and curated memory. It is not the event store.
+
+**Personal introduction.** The private chat loop owns [setup](../quickstart.md#your-first-conversation),
+not a model tool. Old pending `BOOTSTRAP.md` rows count as unoffered. The encrypted
+row now tracks progress, skips, conversation binding, memory revision and expiry;
+it is never part of model context or search. A delivered question is armed by its
+receipt. A missing row means finished or declined. Only an explicit restart can
+reopen it. A paused introduction uses the ordinary request planner to recognize a
+request to resume. No background job revisits it.
+
+During first contact or an active question, one bounded, tool-free reasoning call
+interprets the current text and proposes conversational wording. It sees the
+missing field names, not inbox data or past messages. A task still goes through
+normal planning and authorization. Direct answers must be exact spans of the
+owner's message, pass the profile checks and fill missing fields. Misinterpretation
+is possible; check **Memory & Context**. Progress and new entries commit together
+under the workspace lock and profile revision guard. Replies and setup answers
+handled at ingress bypass ordinary event and transcript storage. No app connection,
+permission, schedule or memory setting changes as a result.
+
+[Dots](https://developers.openai.com/codex/dots/getting-started) and
+[Duet](https://support.claude.com/en/articles/17631495-getting-started-with-claude-duet)
+inspired the task-first introduction and reuse of existing preferences. Aether
+doesn't scan connected apps to build the profile.
+
+To try a synthetic conversation with Gemini, export `GEMINI_API_KEY` (optionally
+`G1` through `G4`). Create a fresh `aether_scratch_intro_live` database, run
+`python tests/eval_introduction.py`, then drop that scratch database even on failure.
+Use a new scratch database for `--alternate`. Only the model is remote. This check
+uses fake delivery and a new loop for every message, not a real messaging account.
 
 **Correcting standing knowledge.** Open Memory & Context to see profile entries,
 suggestions and recent claims with their available source descriptions. Edit or

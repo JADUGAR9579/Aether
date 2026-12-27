@@ -27,6 +27,7 @@ from .indexes import MemoryIndex
 from .lexical import LexicalIndex
 from .query import RewriteCache, Routing, classify, rewrite
 from .retrieve import Packed, RetrievalConfig, Retriever
+from .topics import Topic
 from .views import Views
 
 log = logging.getLogger("aether.memory.pipeline")
@@ -108,6 +109,7 @@ class QueryPipeline:
         focus: FocusState | None = None,
         entity_names: dict[int, str] | None = None,
         query_embed: Any = None,
+        topic: Topic | None = None,
         exclude_event_ids: set[int] | None = None,
         owner_addresses: set[str] | None = None,
         force_attention: bool = False,
@@ -162,9 +164,12 @@ class QueryPipeline:
                 ),
             )
 
+        if topic and routing.needs_search and topic.query != text:
+            routing = replace(routing, queries=(topic.query, *routing.queries[:2]))
         packed = await self._retriever.retrieve(
             routing,
             query_embed=query_embed,
+            topic=topic,
             budget_chars=budget_chars,
             fact_chars=fact_chars,
             now=now,

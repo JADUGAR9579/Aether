@@ -9,6 +9,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,6 +32,9 @@ type query struct {
 const liveCapacity = 64
 
 type stream struct {
+	mu          sync.Mutex
+	held        []*events.Message
+	notice      string
 	fresh       *atomic.Bool
 	receipts    evidence
 	client      *whatsmeow.Client
@@ -53,58 +57,121 @@ func (b *bridge) closeStream() {
 	}
 }
 
-func (b *bridge) holdHistory() {
-	s := &stream{history: make(chan *waE2E.HistorySyncNotification, 1)}
-	b.early = s
-	s.handler = b.client.AddEventHandler(func(event any) {
-		if msg, ok := event.(*events.Message); ok {
-			s.queueHistory(msg)
-		}
-	})
+// Register once before connecting so switching to the verified filter cannot
+// leave a gap or deliver the same event to two different handlers.
+func (b *bridge) listenBeforeConnect() {
+	b.client.AddEventHandler(b.connectionEvent)
+	// Personal permission zero means the first access review is still pending.
+	b.early = b.listen(b.mode == "dedicated" || *b.current.Permission > 0)
+}
+
+func (b *bridge) listen(holdLive bool) *stream {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &stream{
+		client: b.client, ctx: ctx, cancel: cancel, fresh: &b.fresh,
+		live:    make(chan json.RawMessage, liveCapacity),
+		pages:   make(chan json.RawMessage, 1),
+		history: make(chan *waE2E.HistorySyncNotification, 1),
+	}
+	if holdLive {
+		s.held = make([]*events.Message, 0, liveCapacity)
+	}
+	s.handler = b.client.AddEventHandlerWithSuccessStatus(s.receive)
+	return s
 }
 
 func (b *bridge) openStream() {
 	b.closeStream()
-	ctx, cancel := context.WithCancel(context.Background())
-	s := &stream{client: b.client, ctx: ctx, cancel: cancel, fresh: &b.fresh, live: make(chan json.RawMessage, liveCapacity), pages: make(chan json.RawMessage, 1), history: make(chan *waE2E.HistorySyncNotification, 1),
-		filter: &bridge{client: b.client, session: b.session, scope: b.scope, current: b.current, account: b.account, mode: b.mode}}
-	b.stream = s
-	s.handler = b.client.AddEventHandlerWithSuccessStatus(s.receive)
-	if early := b.early; early != nil {
-		b.client.RemoveEventHandler(early.handler)
-		b.early = nil
-		if early.gap.Load() {
-			s.gap.Store(true)
-		}
-		select {
-		case n := <-early.history:
-			select {
-			case s.history <- n:
-			default:
-				s.gap.Store(true)
-			}
-		default:
-		}
+	s := b.early
+	b.early = nil
+	if s == nil {
+		s = b.listen(true)
 	}
+	b.stream = s
+	s.mu.Lock()
+	s.filter = &bridge{
+		client: b.client, session: b.session, scope: b.scope,
+		current: b.current, account: b.account, mode: b.mode,
+	}
+	for _, m := range s.held {
+		s.enqueue(m, "live")
+	}
+	s.held = nil
+	s.mu.Unlock()
 	go s.importHistory()
 }
+
 func (s *stream) receive(event any) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := event.(*events.UndecryptableMessage); ok {
+		if s.filter != nil && s.fresh.Load() && !e.IsUnavailable && s.filter.selfChat(e.Info) {
+			s.notice = "unreadable"
+		}
+		return true
+	}
 	if r, ok := event.(*events.Receipt); ok {
-		s.recordReceipt(r)
+		if s.filter != nil {
+			s.recordReceipt(r)
+		}
 		return true
 	}
 	m, ok := event.(*events.Message)
-	if !ok || s.ctx.Err() != nil {
-		return true
-	}
-	if s.queueHistory(m) {
+	if !ok || s.ctx.Err() != nil || s.queueHistory(m) {
 		return true
 	}
 	origin := "unknown"
 	if s.fresh.Load() && m.SourceWebMsg == nil && m.RetryCount == 0 && m.UnavailableRequestID == "" {
 		origin = "live"
 	}
+	if s.filter == nil {
+		// Never promote offline messages to commands when the scope arrives.
+		if origin != "live" || s.held == nil {
+			return true
+		}
+		if len(s.held) >= liveCapacity || proto.Size(m.RawMessage) > 128<<10 || proto.Size(m.Message) > 128<<10 {
+			s.gap.Store(true)
+			return false
+		}
+		s.held = append(s.held, m)
+		return true
+	}
+	return s.enqueue(m, origin)
+}
+
+func (b *bridge) selfChat(i types.MessageInfo) bool {
+	if b.mode != "personal" || !i.IsFromMe || i.IsGroup || i.Multicast {
+		return false
+	}
+	chat := i.Chat.ToNonAD()
+	return chat.String() == b.account || (!chat.IsEmpty() && b.client != nil && b.client.Store != nil && chat == b.client.Store.GetLID().ToNonAD())
+}
+
+func selfCommand(text string) bool {
+	fields := strings.Fields(text)
+	return len(fields) > 0 && fields[0] == "/a" && strings.HasPrefix(text, "/a")
+}
+
+// Report only a fixed reason for a missed self-chat command, never its content.
+func (s *stream) enqueue(m *events.Message, origin string) bool {
 	msg := s.filter.normalize(m, origin)
+	if s.filter.selfChat(m.Info) {
+		text, _, file, _, _ := messageParts(m.Message)
+		if selfCommand(text) {
+			switch {
+			case origin != "live":
+				s.notice = "delayed"
+			case file != nil && msg != nil && len(msg["attachments"].([]any)) == 1 && len(msg["flags"].([]string)) == 1:
+				s.notice = ""
+			case msg == nil || msg["chat_type"] != "self":
+				s.notice = "unverified"
+			case len(msg["flags"].([]string)) != 0:
+				s.notice = "unsupported"
+			default:
+				s.notice = ""
+			}
+		}
+	}
 	if msg == nil {
 		return true
 	}
@@ -163,7 +230,7 @@ func (b *bridge) contactAddress(jid types.JID, alternate string) string {
 	return id
 }
 
-func (b *bridge) primaryDestination(e *events.Message, origin, chat, ownLID string) bool {
+func (b *bridge) matchesDestination(e *events.Message, origin, chat, ownLID string) bool {
 	if meta := e.Info.DeviceSentMeta; meta != nil {
 		return meta.DestinationJID == chat || chat == b.account && ownLID != "" && meta.DestinationJID == ownLID
 	}
@@ -172,6 +239,15 @@ func (b *bridge) primaryDestination(e *events.Message, origin, chat, ownLID stri
 	}
 	alt := e.Info.RecipientAlt.ToNonAD().String()
 	return alt == "" || alt == b.account || alt == ownLID
+}
+
+// Other linked devices can issue requests, but never this bridge.
+func (b *bridge) otherLinkedDevice(sender types.JID) bool {
+	if b.client == nil || b.client.Store == nil || sender.Device == 0 {
+		return false
+	}
+	local := b.client.Store.GetJID().Device
+	return local != 0 && sender.Device != local && sender.Device != b.client.Store.GetLID().Device
 }
 
 func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
@@ -193,8 +269,13 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 		if ownLID != "" && author == ownLID {
 			author = b.account
 		}
-		if i.Sender.Device == 0 && b.primaryDestination(e, origin, chat, ownLID) {
-			device = "primary"
+		if b.matchesDestination(e, origin, chat, ownLID) {
+			switch {
+			case i.Sender.Device == 0:
+				device = "primary"
+			case origin == "live" && b.selfChat(i) && b.otherLinkedDevice(i.Sender):
+				device = "linked"
+			}
 		}
 	}
 	if !i.IsGroup && chat != ownLID && lidJID.MatchString(chat) {
@@ -210,7 +291,7 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 			author = chat
 		}
 	}
-	if i.IsFromMe && chat == b.account && !i.IsGroup && b.mode == "personal" && device == "primary" {
+	if b.selfChat(i) && (device == "primary" || device == "linked") {
 		kind = "self"
 	} else if !b.allows(b.current, b.account, kind, chat) {
 		return nil
@@ -244,50 +325,25 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 	} else if e.IsEdit || i.Edit != "" {
 		return nil
 	}
-	text := m.GetConversation()
-	var ctx *waE2E.ContextInfo
-	var file attachment
-	name := ""
-	once := e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension
-	switch {
-	case m.GetExtendedTextMessage() != nil:
-		a := m.GetExtendedTextMessage()
-		text, ctx, once = a.GetText(), a.GetContextInfo(), once || a.GetViewOnce()
-	case m.GetImageMessage() != nil:
-		a := m.GetImageMessage()
-		file, text, ctx, once = a, a.GetCaption(), a.GetContextInfo(), once || a.GetViewOnce()
-	case m.GetVideoMessage() != nil:
-		a := m.GetVideoMessage()
-		file, text, ctx, once = a, a.GetCaption(), a.GetContextInfo(), once || a.GetViewOnce()
-	case m.GetAudioMessage() != nil:
-		a := m.GetAudioMessage()
-		file, ctx, once = a, a.GetContextInfo(), once || a.GetViewOnce()
-	case m.GetStickerMessage() != nil:
-		a := m.GetStickerMessage()
-		file, ctx = a, a.GetContextInfo()
-	case m.GetDocumentMessage() != nil:
-		a := m.GetDocumentMessage()
-		file, text, ctx, name = a, a.GetCaption(), a.GetContextInfo(), a.GetFileName()
-	}
+	text, ctx, file, name, once := messageParts(m)
+	once = once || e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension
 	if ctx.GetQuotedMessage() != nil && ctx.GetStanzaID() == "" {
 		return nil
 	}
 	if ctx.GetIsForwarded() || ctx.GetForwardingScore() > 0 || e.IsBotForwarded {
 		flags = append(flags, "forwarded")
 	}
+	decision := false
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "approve", "deny", "details", "revise", "discard":
+		decision = ctx.GetStanzaID() != ""
+	}
 	if kind == "self" {
-		fields := strings.Fields(text)
-		command := len(fields) > 0 && fields[0] == "/a" && strings.HasPrefix(text, "/a")
-		decision := false
-		switch strings.ToLower(strings.TrimSpace(text)) {
-		case "approve", "deny", "details", "revise", "discard":
-			decision = ctx.GetStanzaID() != ""
-		}
-		if !command && !decision && !ownerID.MatchString(ctx.GetStanzaID()) {
+		if !selfCommand(text) && !decision && !ownerID.MatchString(ctx.GetStanzaID()) {
 			return nil
 		}
 	}
-	if kind == "self" && file != nil {
+	if kind == "self" && file != nil && (origin != "live" || !selfCommand(text) || len(flags) != 0 || ctx.GetStanzaID() != "") {
 		return nil
 	}
 	files := []any{}
@@ -307,21 +363,77 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 	if b.mode == "personal" && b.session != nil && kind == "direct" && !i.IsFromMe && len(flags) == 0 {
 		b.session.rememberContact(chat, i.PushName, "", false)
 	}
-	var reply, replyAuthor any
-	if ctx.GetStanzaID() != "" {
-		reply = ctx.GetStanzaID()
-		sameChat := ctx.GetRemoteJID() == "" || ctx.GetRemoteJID() == chat || kind == "self" && ctx.GetRemoteJID() == ownLID
-		own := ctx.GetParticipant() == b.account || ownLID != "" && ctx.GetParticipant() == ownLID
-		if ctx.GetQuotedMessage() != nil && sameChat && own {
-			replyAuthor = b.account
-		}
-	}
-	return map[string]any{
+	msg := map[string]any{
 		"kind": "message", "account": b.account, "chat_type": kind, "chat": chat,
 		"author": author, "device": device, "origin": origin, "direction": direction,
 		"message_id": i.ID, "timestamp": i.Timestamp.Unix(), "body": text, "flags": flags,
-		"attachments": files, "reply_id": reply, "reply_author": replyAuthor, "edited_at": edited,
+		"attachments": files, "reply_id": nil, "reply_author": nil, "edited_at": edited,
 	}
+	if ctx.GetStanzaID() == "" {
+		return msg
+	}
+	msg["reply_id"] = ctx.GetStanzaID()
+	sameChat := ctx.GetRemoteJID() == "" || ctx.GetRemoteJID() == chat || ctx.GetRemoteJID() == i.Chat.ToNonAD().String()
+	own := ctx.GetParticipant() == b.account || ownLID != "" && ctx.GetParticipant() == ownLID
+	quoted := ctx.GetQuotedMessage()
+	if !sameChat || quoted == nil {
+		return msg
+	}
+	if own {
+		msg["reply_author"] = b.account
+	}
+	// Only a live, private owner request may bring the quoted content across.
+	// Decisions still use the original sealed prompt and its ID, never this copy.
+	ownerChat := chat == b.scope.Owner || lidJID.MatchString(chat) && i.SenderAlt.ToNonAD().String() == b.scope.Owner
+	private := kind == "self" || b.mode == "dedicated" && kind == "direct" && !i.IsFromMe && ownerChat
+	if !private || decision || origin != "live" || len(flags) != 0 {
+		return msg
+	}
+	if !own {
+		if ctx.GetParticipant() != chat && ctx.GetParticipant() != i.Chat.ToNonAD().String() && ctx.GetParticipant() != b.scope.Owner {
+			return msg
+		}
+		msg["reply_author"] = chat
+	}
+	body, inner, media, filename, viewOnce := messageParts(quoted)
+	if viewOnce || inner.GetExpiration() != 0 || len(body) > 32<<10 {
+		return msg
+	}
+	quote := map[string]any{"text": body}
+	if media != nil {
+		if desc := describe(b.account, b.scope.Owner, filename, media); desc != nil && media.GetFileLength() <= maxMedia {
+			quote["file"] = desc
+		} else {
+			quote["missing_file"] = true
+		}
+	}
+	msg["quote"] = quote
+	return msg
+}
+
+func messageParts(m *waE2E.Message) (text string, ctx *waE2E.ContextInfo, file attachment, name string, once bool) {
+	text = m.GetConversation()
+	switch {
+	case m.GetExtendedTextMessage() != nil:
+		a := m.GetExtendedTextMessage()
+		text, ctx, once = a.GetText(), a.GetContextInfo(), a.GetViewOnce()
+	case m.GetImageMessage() != nil:
+		a := m.GetImageMessage()
+		file, text, ctx, once = a, a.GetCaption(), a.GetContextInfo(), a.GetViewOnce()
+	case m.GetVideoMessage() != nil:
+		a := m.GetVideoMessage()
+		file, text, ctx, once = a, a.GetCaption(), a.GetContextInfo(), a.GetViewOnce()
+	case m.GetAudioMessage() != nil:
+		a := m.GetAudioMessage()
+		file, ctx, once = a, a.GetContextInfo(), a.GetViewOnce()
+	case m.GetStickerMessage() != nil:
+		a := m.GetStickerMessage()
+		file, ctx = a, a.GetContextInfo()
+	case m.GetDocumentMessage() != nil:
+		a := m.GetDocumentMessage()
+		file, text, ctx, name = a, a.GetCaption(), a.GetContextInfo(), a.GetFileName()
+	}
+	return
 }
 
 type cursor struct {
@@ -499,6 +611,9 @@ func (b *bridge) readChat(f frame) error {
 			return b.write(msg)
 		default:
 		}
+		if b.needsReconnect() {
+			return b.status("reconnecting", "temporary")
+		}
 		if q.History {
 			select {
 			case page := <-s.pages:
@@ -506,7 +621,14 @@ func (b *bridge) readChat(f frame) error {
 			default:
 			}
 		}
-		return b.write(map[string]any{"kind": "idle", "gap": s.gap.Swap(false), "receipts": s.receipts.takeChange()})
+		s.mu.Lock()
+		notice := s.notice
+		s.notice = ""
+		s.mu.Unlock()
+		return b.write(map[string]any{
+			"kind": "idle", "live": b.fresh.Load(), "notice": notice,
+			"gap": s.gap.Swap(false), "receipts": s.receipts.takeChange(),
+		})
 	case "fetch":
 		return b.fetch(q)
 	case "older":

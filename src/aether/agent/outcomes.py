@@ -15,10 +15,8 @@ turn type decides whether a send becomes a Reply or a Notify; the model never
 chooses the delivery mode, so there is no second delivery tool to bypass the
 one door.
 
-The decision is structural: the model can only reach the user through a
-terminal tool whose input schema is one of these shapes. Free text on an
-unprompted turn is internal by definition, so it can never become a message
-that explains why no message was sent.
+A terminal call is a proposal, not permission to interrupt. Feed messages
+and questions pass the same triage as free text before delivery.
 """
 
 from __future__ import annotations
@@ -148,9 +146,8 @@ def outcome_specs(*, solicited: bool) -> list[WireSpec]:
 
     The model always sees the same two tools: one send and one ask, on a
     solicited and an unprompted turn alike. Whether a send is delivered as a
-    reply or as a proactive note is decided by the turn type in code. Quiet
-    hours are the only brake on a proactive note, and they hold and batch it
-    rather than blocking the offer.
+    reply or as a proactive note is decided by the turn type in code. Triage
+    and quiet hours apply after the proposal, not to the offer.
     """
     return [send_spec(), ask_spec()]
 

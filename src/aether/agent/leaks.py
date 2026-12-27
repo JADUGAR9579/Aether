@@ -114,3 +114,16 @@ def strip_values(text: str, values: Iterable[str]) -> str:
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     cleaned = re.sub(r"\s+([.,;:!?])", r"\1", cleaned)
     return cleaned.strip()
+
+
+# A feed note can cite a memory search result outside the initial pack.
+# Match only the reserved citation forms, not arbitrary square brackets.
+_SOURCE_TAG = re.compile(r"\[(?:[EP]\d+)(?:\s*[,;]\s*[EP]\d+)*(?:\s*\|[^\]\n]*)?\]")
+
+
+def strip_source_tags(text: str) -> str:
+    tags = _SOURCE_TAG.findall(text)
+    if not tags:
+        return text
+    cleaned = strip_values(text, tags)
+    return cleaned if any(c.isalnum() for c in cleaned) else ""

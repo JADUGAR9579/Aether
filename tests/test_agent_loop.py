@@ -34,6 +34,7 @@ from fakes import (
     FakeTranscript,
     FakeVectorMemory,
     held_texts,
+    triage_turn,
 )
 
 from aether.agent.loop import (
@@ -1944,7 +1945,8 @@ async def test_quiet_hours_hold_a_proactive_send_and_batch_it_later() -> None:
                         arguments={"content": "saw the mail"},
                     )
                 ]
-            )
+            ),
+            triage_turn("send"),
         ]
     )
     kit = _quiet_kit(provider)
@@ -1974,7 +1976,8 @@ async def test_urgent_events_still_interrupt_quiet_hours() -> None:
                         arguments={"content": "prod is down — on it"},
                     )
                 ]
-            )
+            ),
+            triage_turn("send"),
         ]
     )
     kit = _quiet_kit(provider)
@@ -2441,9 +2444,7 @@ async def test_system_prompt_carries_the_workspace_context(db) -> None:
     assert prompt.startswith(base)
     assert "[workspace]" in prompt
     assert "prefers concise notifications" in prompt
-    # the first-run BOOTSTRAP.md that ensure_scaffold() just created rides
-    # along too, so the agent actually sees the setup questions
-    assert "First-run setup" in prompt
+    assert "BOOTSTRAP.md" not in prompt
 
 
 async def test_system_prompt_is_unchanged_with_no_workspace_wired() -> None:
@@ -2548,7 +2549,8 @@ async def test_a_held_note_records_no_chat_refs() -> None:
                         arguments={"content": "saw the mail"},
                     )
                 ]
-            )
+            ),
+            triage_turn("send"),
         ]
     )
     kit = _quiet_kit(provider)
@@ -2592,10 +2594,9 @@ async def test_a_why_reply_to_an_unrecorded_message_reaches_the_model() -> None:
     kit.loop.submit_message(_msg("why?", reply_to_id="999", reply_to_text="the earlier words"))
     await kit.loop._tick()
 
-    # nothing linked the reply, so the model answers — and it can see which
-    # of its own messages the question was about
+    # No linked trace. The model sees the quote without assuming its author.
     history = provider.calls[0][1]
-    assert any("(replying to my earlier message:" in m.text for m in history)
+    assert any("sender: unknown" in m.text and "the earlier words" in m.text for m in history)
     assert kit.connector.sent == ["I'm not sure what you mean"]
 
 
@@ -3407,6 +3408,46 @@ def _shared_image_message(text: str = "") -> InboundMessage:
     )
 
 
+async def test_follow_this_uses_quote_not_as_a_command_or_new_upload():
+    from dataclasses import replace
+
+    provider = FakeProvider([Turn(text="Here is the requested draft.")])
+    kit = LoopKit(provider)
+    kit.loop._attachments = AttachmentProcessor(FakeRegistry(provider), kit.events)
+    kit.loop.submit_message(
+        replace(
+            _msg("follow this", reply_to_id="19", reply_to_text="Draft a note"),
+            reply_file=Attachment("doc", "steps.txt", "text/plain", b"Include the blue orchid"),
+        )
+    )
+    await kit.loop._tick()
+    system, history, _ = provider.calls[0]
+    assert "follow this" in system and "normal approvals" in system
+    assert "Draft a note" in history[-1].text and "blue orchid" in history[-1].text
+    assert history[-1].text.endswith("follow this")
+    assert [event["payload"]["text"] for event in kit.events.ingested] == ["follow this"]
+
+
+@pytest.mark.parametrize("missing", ["message", "file", ""])
+async def test_failed_quote_asks_for_resend_without_calling_model(missing):
+    from dataclasses import replace
+
+    provider = FakeProvider([])
+    kit = LoopKit(provider)
+    kit.loop._attachments = AttachmentProcessor(FakeRegistry(provider), kit.events)
+    kit.loop.submit_message(
+        replace(
+            _msg("follow this", reply_to_id="19"),
+            unavailable=missing,
+            reply_file=None if missing else Attachment("doc", "empty.txt", "text/plain", b" "),
+        )
+    )
+    await kit.loop._tick()
+    assert len(kit.connector.sent) == 1 and "resend" in kit.connector.sent[0]
+    assert (missing or "file") in kit.connector.sent[0]
+    assert not provider.calls and not kit.events.ingested
+
+
 async def test_a_shared_image_becomes_memory_in_the_same_tick() -> None:
     vision = FakeProvider([Turn(text='{"description": "a ginger cat"}')])
     provider = FakeProvider([Turn(text="nice cat!")])
@@ -3695,14 +3736,17 @@ async def test_whatsapp_history_advances_without_hiding_interleaved_live_event()
 
 async def test_whatsapp_recall_is_ephemeral():
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, Mock
 
     provider = FakeProvider(
         [
+            Turn(tool_calls=[ToolCall(id="open", name="request_tools")]),
             Turn(
                 text="",
                 tool_calls=[
-                    ToolCall(id="search", name="memory_search", arguments={"query": "comet"})
+                    ToolCall(
+                        id="search", name="memory_search", arguments={"query": "WhatsApp: comet"}
+                    )
                 ],
             ),
             Turn(
@@ -3742,7 +3786,8 @@ async def test_whatsapp_recall_is_ephemeral():
     identity = WhatsAppOrigin("account", "owner", "owner", 1, 1, 1)
     sync = SimpleNamespace(
         version=1,
-        dialogue=[],
+        conversation=Mock(return_value=[]),
+        remember=Mock(),
         authorized=AsyncMock(return_value=True),
         recall=AsyncMock(return_value="scoped result"),
     )
@@ -3765,7 +3810,12 @@ async def test_whatsapp_recall_is_ephemeral():
         ],
         [],
     )
-    assert "scoped result" in _held_contents(provider, 1)
+    assert {spec.name for spec in provider.calls[0][2]} == {
+        "message__send",
+        "message__ask",
+        "request_tools",
+    }
+    assert "scoped result" in _held_contents(provider, 2)
     assert "scoped result" not in str(kit.traces.created)
     assert "scoped reply" not in str(kit.traces.created)
     assert "scoped reasoning" not in str(kit.traces.created)
@@ -3786,7 +3836,7 @@ async def test_whatsapp_recall_is_ephemeral():
 
 async def test_whatsapp_turn_records_visible_trace_like_other_chats():
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, Mock
 
     from aether.agent.traces import panel_payload
     from aether.origin import WhatsAppOrigin
@@ -3807,7 +3857,8 @@ async def test_whatsapp_turn_records_visible_trace_like_other_chats():
     identity = WhatsAppOrigin("account", "owner", "owner", 1, 1, 1)
     sync = SimpleNamespace(
         version=1,
-        dialogue=[],
+        conversation=Mock(return_value=[]),
+        remember=Mock(),
         authorized=AsyncMock(return_value=True),
         recall=AsyncMock(return_value=""),
     )
@@ -3841,3 +3892,48 @@ async def test_whatsapp_turn_records_visible_trace_like_other_chats():
     assert view["calls"][0]["plain"] == "Checking mail"
     assert view["calls"][0]["decision"] == "allow"
     assert view["reply"] == "Two unread emails."
+
+
+async def test_whatsapp_does_not_mix_saved_chat_into_general_memory_search():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from aether.origin import WhatsAppOrigin
+
+    def lookup(query):
+        return Turn(
+            text="",
+            tool_calls=[ToolCall(id=query, name="memory_search", arguments={"query": query})],
+        )
+
+    provider = FakeProvider([lookup("comet"), lookup("WhatsApp: comet"), Turn(text="Done")])
+    kit = LoopKit(provider, config_manager=FakeConfigManager())
+    identity = WhatsAppOrigin("account", "owner", "owner", 1, 1, 1)
+    sync = SimpleNamespace(
+        version=1,
+        conversation=Mock(return_value=[]),
+        remember=Mock(),
+        authorized=AsyncMock(return_value=True),
+        recall=AsyncMock(return_value="WhatsApp message about comet"),
+    )
+    kit.events.whatsapp = sync
+    kit.connector.name = "whatsapp"
+    kit.connector.identity = identity
+    kit.connector.approval_destination = identity.destination
+    kit.connector.sync = sync
+    await kit.loop._turn(
+        [
+            InboundMessage(
+                "whatsapp",
+                "owner",
+                "Compare the comet notes to WhatsApp",
+                "chat",
+                message_id="1",
+                whatsapp=identity,
+            )
+        ],
+        [],
+    )
+    assert "WhatsApp message about comet" not in _held_contents(provider, 1)
+    assert "WhatsApp message about comet" in _held_contents(provider, 2)
+    sync.recall.assert_awaited_once_with({"query": "WhatsApp: comet"})

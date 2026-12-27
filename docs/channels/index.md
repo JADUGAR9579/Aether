@@ -50,6 +50,47 @@ the field and choose **Reset**. If setup had no owner, this disables that chat.
 Changing the local owner ID and restarting takes precedence over an earlier
 panel change made against a different setup ID.
 
+## Quoting a message or file
+
+In a private Telegram or WhatsApp owner chat, use **Reply** on the message
+or file, then ask your question. On personal WhatsApp, reply in **Message
+yourself** with `/a` and your request. For example, reply to a checklist with
+`/a follow this` or, on Telegram, `follow this`. Aether uses the quoted steps
+for that request only. Quoting a message never approves an action.
+
+Aether distinguishes messages you sent from its own replies. In **Message
+yourself**, both use the same account, so an older message may have an
+unknown sender. The sender of a forwarded message isn't necessarily its author.
+
+Aether reads the quoted text (or your selected excerpt on Telegram) and
+supported files when available. If it can't read the original, it asks you
+to resend it or paste the relevant text. On personal WhatsApp, you can also
+paste the text after `/a`. Private and view-once content is not recovered
+from other chats. File limits and memory permissions still apply.
+
+## Saving files for follow-up questions
+
+With memory enabled, send a file in your private Telegram or Discord chat, or
+to your dedicated WhatsApp account. In **Message yourself**, add `/a` as the
+file caption, or reply to the file with `/a` and your question. Ordinary files
+in **Message yourself** aren't imported. A direct WhatsApp upload saves the
+file; its caption doesn't run a command or grant approval. Ask your question
+in a separate message. Forwarded commands and disappearing media are excluded.
+
+Aether stores the original bytes in encrypted PostgreSQL storage under the
+existing media quota. The separate file record includes the filename, message
+reference, date and available text or description. Aether can use that record
+in the **same owner chat** after a restart without a one-hour timer. Re-linking
+a new WhatsApp device or changing the enrolled account can end access.
+
+For example, ask about your slot in a schedule, then ask “And for Alexandra?”
+Aether looks for matching excerpts in recent files. Reply to the file or name
+it with its extension if several schedules match. This works without semantic
+memory. The search preview is limited to 20,000 characters; scans and unsupported
+formats may have no readable text. A full store can leave only text, and old
+bytes may be evicted. Use **Forget** on the file event to remove its searchable
+record. This is separate from WhatsApp history and media quota cleanup.
+
 ## WhatsApp owner chat
 
 In **Apps & Permissions**, select **Connect** on the WhatsApp card beside
@@ -83,10 +124,15 @@ enter the full phone number. You can also search known chats by number, includin
 with spaces, parentheses or hyphens. Enter the full number with its country
 code to add someone new.
 
-Aether accepts new private messages from the enrolled owner on a dedicated account. On a personal
-account, open **Message yourself** on your phone and type `/a` followed by a
-space and your request. For example, send `/a /status`. Aether
-ignores ordinary self-notes, forwarded commands and commands in groups.
+On a dedicated account, Aether accepts new private messages from the enrolled
+owner. On a personal account, open **Message yourself** on your phone or any
+other device linked to the same WhatsApp account, including WhatsApp Web and
+Desktop. Type `/a` followed by a space and your request. For example, send
+`/a /status`. Aether ignores ordinary self-notes, forwarded commands and
+commands in groups.
+
+Anyone with access to a linked device can send requests and approve actions
+as you. Remove devices you no longer trust under **Linked devices** in WhatsApp.
 
 Ask `/a What did Sam say on WhatsApp?` to search accessible saved messages.
 If several contacts match, give the full number. The newest messages come
@@ -94,15 +140,22 @@ first, even when older messages were imported later. Missing history can
 mean WhatsApp hasn't shared that conversation with Aether.
 
 For a follow-up, use `/a` again or reply directly to a recent Aether answer
-on your phone. Aether keeps up to eight exchanges in memory for the current
-connection. It keeps the question alone when the answer used private history.
-Changing access or reconnecting clears this context. After that, use `/a`
-and include the name or question again.
+from any device. Aether keeps up to eight exchanges in memory for the
+current connection, including short excerpts of quoted text, your questions and its
+answers. Replying directly selects that thread. Otherwise Aether uses recent
+exchanges and can bring an earlier topic back when you name it. There’s no fixed
+phrase or time limit. Reconnecting or changing access clears this window. It
+does not keep file extracts or answers from saved-history lookups.
+
+For example, reply to a note with `/a what's this?`, then ask `/a how would
+that work in practice?`. Aether can use the note and the explanation together.
+You can still ask it to compare the note with a specific email or calendar
+entry. Recent app activity is separate from what you said in this chat.
 
 Decision Traces show WhatsApp requests, tool calls, rulings and replies just
-like Telegram and Discord. Turns that read saved WhatsApp history keep your
-request and tool outcomes visible, while omitting recalled messages and the
-derived reply. Turns interrupted by an access change stay redacted as
+like Telegram and Discord. Turns that use quotes or saved WhatsApp history keep
+your request and tool outcomes visible, while omitting the private material and
+the derived reply. Turns interrupted by an access change stay redacted as
 **Private WhatsApp request**.
 
 With WhatsApp enabled, eligible private owner chats on Telegram, Discord and

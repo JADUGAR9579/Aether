@@ -14,8 +14,11 @@ from test_proactive_worker import FakeCounters, FakeSkill, _config, _worker
 
 from aether.authz.audit import AuditLog
 from aether.chat.ws import ChatHistory
+from aether.config import MediaConfig
+from aether.connectors.attachments import AttachmentProcessor
 from aether.connectors.base import Attachment
 from aether.llm.types import Turn
+from aether.media.store import MediaStore
 from aether.memory.access import LEGACY, at_revision
 from aether.memory.crypto import Cipher, CryptoError
 from aether.memory.db import run_migrations
@@ -273,6 +276,8 @@ async def test_forget_targets_one_exchange_even_when_text_repeats(db):
             )
             ids.append(result.event_id)
             await history.append("telegram", "in", "same text", exchange=exchange)
+            if exchange == "first":
+                await history.append("telegram", "out", "reply to forget", exchange=exchange)
         assert await world.control.forget_event(ids[0])
         rows = await history.recent(scoped=True)
         assert len(rows) == 1 and rows[0]["text"] == "same text"
@@ -302,3 +307,37 @@ async def test_optional_context_can_be_narrowed_before_ingestion(db, choice):
     assert "current-marker" in repr(provider.calls[0][1])
     assert ("prior-marker" in repr(provider.calls[0][1])) == (choice not in {"recent", "private"})
     assert await db.fetchval("SELECT count(*) FROM chat_messages") == 1
+
+
+async def test_quotes_after_access_change_require_retained_content_in_same_chat(db):
+    world = await _world(db)
+    access = world.control.access
+    provider = FakeProvider([Turn(text="A draft"), Turn(text="A note")])
+    kit = _chat(world, db, provider)
+    loop = kit.loop
+    media = MediaStore(db, access.cipher, MediaConfig())
+    loop._attachments = AttachmentProcessor(loop._providers, kit.events, media=media)
+    async with access.change(LEGACY.model_copy(update={"private": True})):
+        pass
+    async with access.change(LEGACY):
+        pass
+    scope = loop._bind(_msg("check")).scope
+    with use_scope(scope):
+        await loop._transcript.append("telegram", "in", "original draft", exchange="123")
+        await media.put(b"blue orchid", filename="rules.txt", origin="telegram")
+    for key, attachment in [("a", None), ("b", b"blue orchid"), ("c", b"secret")]:
+        await loop.handle_inbound(
+            replace(
+                _msg("follow this", reply_to_id="123", reply_to_text="old transport text"),
+                message_id=key,
+                reply_file=Attachment("doc", "new.txt", "text/plain", attachment)
+                if attachment
+                else None,
+            )
+        )
+        await loop._tick()
+    assert len(provider.calls) == 2
+    assert "original draft" in provider.calls[0][1][-1].text
+    assert "blue orchid" in provider.calls[1][1][-1].text
+    assert "old transport text" not in repr(provider.calls)
+    assert "resend" in kit.connector.sent[-1]
