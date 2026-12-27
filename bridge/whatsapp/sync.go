@@ -34,6 +34,7 @@ const liveCapacity = 64
 type stream struct {
 	mu          sync.Mutex
 	held        []*events.Message
+	notice      string
 	fresh       *atomic.Bool
 	receipts    evidence
 	client      *whatsmeow.Client
@@ -103,6 +104,12 @@ func (b *bridge) openStream() {
 func (s *stream) receive(event any) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if e, ok := event.(*events.UndecryptableMessage); ok {
+		if s.filter != nil && s.fresh.Load() && !e.IsUnavailable && s.filter.phoneChat(e.Info) {
+			s.notice = "unreadable"
+		}
+		return true
+	}
 	if r, ok := event.(*events.Receipt); ok {
 		if s.filter != nil {
 			s.recordReceipt(r)
@@ -132,8 +139,41 @@ func (s *stream) receive(event any) bool {
 	return s.enqueue(m, origin)
 }
 
+func (b *bridge) phoneChat(i types.MessageInfo) bool {
+	if b.mode != "personal" || !i.IsFromMe || i.IsGroup || i.Multicast {
+		return false
+	}
+	chat := i.Chat.ToNonAD()
+	return chat.String() == b.account || (!chat.IsEmpty() && b.client != nil && b.client.Store != nil && chat == b.client.Store.GetLID().ToNonAD())
+}
+
+func selfCommand(text string) bool {
+	fields := strings.Fields(text)
+	return len(fields) > 0 && fields[0] == "/a" && strings.HasPrefix(text, "/a")
+}
+
+// Report only a fixed reason for a missed self-chat command, never its content.
 func (s *stream) enqueue(m *events.Message, origin string) bool {
 	msg := s.filter.normalize(m, origin)
+	if s.filter.phoneChat(m.Info) {
+		text, _, file, _, _ := messageParts(m.Message)
+		if selfCommand(text) {
+			switch {
+			case origin != "live":
+				s.notice = "delayed"
+			case m.Info.Sender.Device != 0:
+				s.notice = "linked_device"
+			case file != nil:
+				s.notice = "caption"
+			case msg == nil || msg["chat_type"] != "self":
+				s.notice = "unverified"
+			case len(msg["flags"].([]string)) != 0:
+				s.notice = "unsupported"
+			default:
+				s.notice = ""
+			}
+		}
+	}
 	if msg == nil {
 		return true
 	}
@@ -287,9 +327,7 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 		decision = ctx.GetStanzaID() != ""
 	}
 	if kind == "self" {
-		fields := strings.Fields(text)
-		command := len(fields) > 0 && fields[0] == "/a" && strings.HasPrefix(text, "/a")
-		if !command && !decision && !ownerID.MatchString(ctx.GetStanzaID()) {
+		if !selfCommand(text) && !decision && !ownerID.MatchString(ctx.GetStanzaID()) {
 			return nil
 		}
 	}
@@ -571,7 +609,14 @@ func (b *bridge) readChat(f frame) error {
 			default:
 			}
 		}
-		return b.write(map[string]any{"kind": "idle", "gap": s.gap.Swap(false), "receipts": s.receipts.takeChange()})
+		s.mu.Lock()
+		notice := s.notice
+		s.notice = ""
+		s.mu.Unlock()
+		return b.write(map[string]any{
+			"kind": "idle", "live": b.fresh.Load(), "notice": notice,
+			"gap": s.gap.Swap(false), "receipts": s.receipts.takeChange(),
+		})
 	case "fetch":
 		return b.fetch(q)
 	case "older":

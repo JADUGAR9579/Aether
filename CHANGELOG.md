@@ -195,6 +195,11 @@ Notable changes to Aether are grouped by release. This project follows
   names, and the reasoning panel explains invalid inputs across apps separately
   from permission denials.
 
+- WhatsApp now shows **On** only after live delivery starts. If that stalls,
+  Aether retries automatically. The connection card explains why a phone
+  request was skipped when WhatsApp provides enough information. After an
+  abrupt shutdown, new sessions hold the connection for at most three minutes
+  instead of twenty. Aether renews that hold once a minute while running.
 - WhatsApp reconnects when the network connection closes or repeatedly stops
   responding, even if the account still appears signed in. Aether saves pending
   session updates before retrying and checks fresh messages received during

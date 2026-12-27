@@ -33,8 +33,9 @@ from .transport import PipeTransport, installed
 log = logging.getLogger("aether.connectors.whatsapp")
 REQUEST_TIMEOUT = 8
 PING_INTERVAL = 30
+LIVE_TIMEOUT = 60
 MAX_RETRY_DELAY = 30
-RENEW_INTERVAL = 900
+RENEW_INTERVAL = 60
 
 
 class Revoked(RecoveryRequired):
@@ -226,7 +227,8 @@ class WhatsAppConnector(OwnerChat):
                 self._bridge = bridge
                 if lease.binding.confirmed:
                     await self.refresh_scope(restoring=True)
-            self.state = "syncing" if self.access and self._can_sync else "disconnected"
+            if not self.access or not self._can_sync:
+                self.state = "disconnected"
             self.problem = None
             self._initialized.set()
             while not self._stop.is_set():
@@ -239,12 +241,17 @@ class WhatsAppConnector(OwnerChat):
                         task.cancel()
                 if self.failed.is_set() or self._stop.is_set():
                     break
+                if self.state == "syncing" and self.access and clock() >= self._live_deadline:
+                    log.warning("WhatsApp did not finish starting live delivery. Reconnecting.")
+                    self.failed.set()
+                    break
                 if clock() >= renew:
                     async with asyncio.timeout(REQUEST_TIMEOUT):
                         await self.store.renew(lease.generation)
                     renew = clock() + RENEW_INTERVAL
                 await self._request(bridge, lease, "ping")
-                self._retry_delay = 1
+                if self.state != "syncing":
+                    self._retry_delay = 1
             # A lost socket can leave updated device keys in the child. Give it
             # the same chance to flush them as on a normal stop before retrying.
             if self.failed.is_set():
@@ -285,7 +292,13 @@ class WhatsAppConnector(OwnerChat):
                 if not self.pairing_available
                 else None
             ),
-            "progress": self.sync.status if self.sync else None,
+            "progress": (
+                "Waiting for WhatsApp to start delivering new messages."
+                if self.state == "syncing" and self.access
+                else self.sync.status
+                if self.sync
+                else None
+            ),
         }
 
     async def _exchange(self, payload, lease, permission):
@@ -446,7 +459,7 @@ class WhatsAppConnector(OwnerChat):
                 not isinstance(result, Status)
                 or result.account != binding.account
                 or result.error
-                or result.state != "disconnected"
+                or result.state not in ("disconnected", "syncing", "ready")
             ):
                 raise ProtocolError
             if epoch == self._epoch:
@@ -454,9 +467,19 @@ class WhatsAppConnector(OwnerChat):
                 self.access = Access(scope, lease.generation, updated.permission)
                 if self.sync and self._can_sync:
                     self.state = "syncing"
+                    self._live_deadline = asyncio.get_running_loop().time() + LIVE_TIMEOUT
                     self.sync.start(self.access)
-                    if self.delivery:
-                        self.delivery.start()
+                    if result.state == "ready":
+                        self.mark_live(self.access)
+                    else:
+                        log.info("Waiting for WhatsApp to start live delivery.")
+
+    def mark_live(self, access):
+        if access is self.access and access.active and self.state == "syncing":
+            self.state = "ready"
+            log.info("WhatsApp live delivery is ready.")
+            if self.delivery:
+                self.delivery.start()
 
     async def _request(self, bridge, lease, kind):
         async with self._io:

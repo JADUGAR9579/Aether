@@ -1,6 +1,7 @@
 """Private owner traffic. Only a successfully delivered and sealed prompt can decide a review."""
 
 import base64
+import logging
 import re
 import secrets
 from datetime import UTC, datetime
@@ -15,6 +16,8 @@ from ..attachments import MAX_ATTACHMENT_BYTES
 from ..base import TASK_VERDICTS, InboundMessage, MessagingConnector
 from .protocol import OwnerFile, OwnerReply, Receipt
 from .store import message_identity
+
+log = logging.getLogger("aether.connectors.whatsapp")
 
 STALE = "That request was already handled, changed or expired. Check the panel."
 PANEL = "Please review the full request and decide in the panel."
@@ -35,6 +38,7 @@ class OwnerChat(MessagingConnector):
             self.enabled
             and self.config.messaging.whatsapp.enabled
             and self._can_sync
+            and self.state == "ready"
             and self._bridge
             and lease
             and lease.link_id
@@ -114,6 +118,8 @@ class OwnerChat(MessagingConnector):
             re.I,
         ):
             return
+        self.problem = None
+        log.info("WhatsApp received a private request.")
         quoted = previous or ""
         reply_file = None
         unavailable = ""
@@ -215,7 +221,9 @@ class OwnerChat(MessagingConnector):
             and result.operation == result.message_id == reply.operation
             and result.outcome in ("accepted", "delivered")
         ):
+            log.info("WhatsApp accepted a private reply.")
             return result.message_id
+        log.warning("WhatsApp did not confirm the private reply.")
         return None
 
     async def _bind(self, identity, ref, item, value, *, task=False):

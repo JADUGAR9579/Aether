@@ -570,3 +570,29 @@ async def test_unlink_during_generation_discards_private_reply(chat):
     assert not bridge.sent and not kit.connector.sent and not kit.loop._resumes
     assert "marker" not in str(kit.traces.created)
     assert not await kit.loop._surfaces.deliveries.recent()
+
+
+@pytest.mark.parametrize("chat", [True], indirect=True)
+@pytest.mark.parametrize("idle_first", [True, False])
+async def test_first_phone_command_after_live_sync(chat, caplog, idle_first):
+    from aether.connectors.whatsapp.protocol import Idle
+
+    wa, b, kit, _ = chat
+    request = incoming(wa, "sample", "/a /status")
+    b.live = False
+    await wa.refresh_scope()
+    assert not wa.chat_ready and not wa.summary()["ready"]
+    if idle_first:
+        b.inbox.append(Idle(live=True, notice="linked_device"))
+        async with asyncio.timeout(3):
+            while not wa.problem:
+                await asyncio.sleep(0.01)
+        assert wa.chat_ready and "main phone" in wa.summary()["problem"]
+    b.inbox.append(request)
+    async with asyncio.timeout(3):
+        while kit.loop._queue.empty():
+            await asyncio.sleep(0.01)
+    assert wa.chat_ready and not wa.problem
+    await kit.loop._tick()
+    assert len(b.sent) == 1 and "no approvals waiting" in b.sent[0].text
+    assert ACCOUNT not in caplog.text and "/a /status" not in caplog.text

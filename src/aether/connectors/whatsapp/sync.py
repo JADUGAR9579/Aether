@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import heapq
+import logging
 import re
 import time
 from collections import deque
@@ -32,6 +33,17 @@ from .protocol import (
     Transfer,
 )
 from .store import Progress, StaleSession, message_identity
+
+log = logging.getLogger("aether.connectors.whatsapp")
+
+PHONE_NOTICES = {
+    "delayed": "WhatsApp delivered a request late. Send a new request when connected.",
+    "linked_device": "Send requests from your main phone, not a linked device.",
+    "caption": "Reply to the file with /a and your question instead of using a caption.",
+    "unverified": "Aether could not verify the request. Use Message yourself on your main phone.",
+    "unsupported": "Send a new text request without forwarding, editing or disappearing messages.",
+    "unreadable": "Aether could not read a message from your phone. Check Linked devices in WhatsApp.",
+}
 
 
 def conversation(item):
@@ -86,7 +98,7 @@ class Sync:
     def start(self, access):
         self.retained = access
         self.paused = False
-        self.status = "Checking available WhatsApp history."
+        self.status = None
         self.gap = False
         self.worker = asyncio.create_task(self.run(access))
         self.media_worker = asyncio.create_task(self.downloads(access))
@@ -608,11 +620,15 @@ class Sync:
                 if entry.continuation and access.allows(chat, access.generation, access.permission):
                     chats[entry.chat] = None
             while access.active:
-                paused = self.defer_history()
+                paused = self.link.state != "ready" or self.defer_history()
                 result = await self.request(
                     access, Poll(account=access.scope.account, history=not paused)
                 )
                 if isinstance(result, Message):
+                    # A live request may beat the first idle poll. Open the owner
+                    # route before persisting it, never for an offline replay.
+                    if result.origin == "live" and result.account == access.scope.account:
+                        self.link.mark_live(access)
                     await self.receive(access, result)
                 elif isinstance(result, Page):
                     progress = await self.page(access, result)
@@ -631,6 +647,11 @@ class Sync:
                     self.link.failed.set()
                     return
                 elif isinstance(result, Idle):
+                    if result.live:
+                        self.link.mark_live(access)
+                    if result.notice and access.scope.mode == "personal":
+                        self.link.problem = PHONE_NOTICES[result.notice]
+                        log.warning("WhatsApp: %s", self.link.problem)
                     if result.receipts and self.link.delivery:
                         self.link.delivery.start()
                     if result.gap:
@@ -666,8 +687,9 @@ class Sync:
                         await asyncio.sleep(0.25)
                 else:
                     raise ProtocolError
-        except Exception:
+        except Exception as error:
             if access.active:
+                log.warning("WhatsApp receive loop stopped (%s).", type(error).__name__)
                 self.link.failed.set()
 
     async def downloads(self, access):

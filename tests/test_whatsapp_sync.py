@@ -79,6 +79,7 @@ class Bridge(PairBridge):
         self.fetches = []
         self.inbox = []
         self.sync = False
+        self.live = True
 
     async def exchange(self, frame):
         q = frame.payload
@@ -97,6 +98,10 @@ class Bridge(PairBridge):
             )
         elif isinstance(q, Poll):
             data = self.inbox.pop(0) if self.inbox else Idle()
+        elif q.kind == "scope" and self.sync:
+            data = Status(
+                state="ready" if self.live else "syncing", account=q.account, capabilities=["chat"]
+            )
         elif q.kind == "older":
             data = Idle(gap=True)
         else:
@@ -565,3 +570,22 @@ async def test_budget_pauses_history_only(link):
     assert s.defer_history()
     assert (await s.receive(wa.access, message("live", origin="live"))).stored
     assert "database" in s.status
+
+
+async def test_stuck_live_start_reconnects_even_if_pings_succeed(link, monkeypatch, caplog):
+    import aether.connectors.whatsapp as connector
+
+    wa, b, _ = link
+    await wa.stop()
+    b.sync, b.live = True, False
+    monkeypatch.setattr(connector, "PING_INTERVAL", 0.02)
+    monkeypatch.setattr(connector, "LIVE_TIMEOUT", 0.08)
+    await wa.resume_link()
+    generation = wa.access.generation
+    assert not wa.chat_ready and "Waiting for WhatsApp" in wa.summary()["progress"]
+    b.live = True
+    async with asyncio.timeout(4):
+        while not wa.chat_ready:
+            await asyncio.sleep(0.01)
+    assert wa.access.generation > generation and wa.state == "ready"
+    assert "did not finish starting live delivery" in caplog.text

@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from contextlib import asynccontextmanager, nullcontext
+from datetime import timedelta
 from typing import Any
 
 import asyncpg
@@ -351,12 +352,18 @@ async def insert_whatsapp_link(conn, cipher: Cipher, binding: dict) -> int:
     return link_id
 
 
+# Short enough to recover from an abruptly stopped host. A running bridge
+# renews once a minute; the child exits after 90 seconds without its parent.
+_WHATSAPP_LEASE = timedelta(minutes=3)
+
+
 async def claim_whatsapp_link(conn):
     return await conn.fetchrow(
         "UPDATE whatsapp_links SET generation=nextval('whatsapp_generation'),"
-        " lease_until=clock_timestamp()+interval '20 minutes'"
+        " lease_until=clock_timestamp()+$1::interval"
         " WHERE NOT revoked AND (lease_until IS NULL OR lease_until <= clock_timestamp())"
-        " RETURNING *"
+        " RETURNING *",
+        _WHATSAPP_LEASE,
     )
 
 
@@ -377,9 +384,10 @@ async def lock_whatsapp_link(conn, generation: int):
 async def renew_whatsapp_link(conn, generation: int) -> bool:
     return bool(
         await conn.fetchval(
-            "UPDATE whatsapp_links SET lease_until=clock_timestamp()+interval '20 minutes'"
+            "UPDATE whatsapp_links SET lease_until=clock_timestamp()+$2::interval"
             " WHERE generation=$1 AND NOT revoked AND lease_until > clock_timestamp() RETURNING id",
             generation,
+            _WHATSAPP_LEASE,
         )
     )
 

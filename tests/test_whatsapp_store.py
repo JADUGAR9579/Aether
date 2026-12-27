@@ -117,7 +117,18 @@ async def test_competing_workers_revision_and_lease_expiry(db, binding):
     )
     assert sum(isinstance(r, StaleSession) for r in results) == 1
     gen = next(r.generation for r in results if not isinstance(r, Exception))
+
+    async def remaining():
+        return await db.fetchval(
+            "SELECT extract(epoch FROM lease_until-clock_timestamp()) FROM whatsapp_links"
+        )
+
+    assert 150 < await remaining() <= 180
+    await db.execute(
+        "UPDATE whatsapp_links SET lease_until=clock_timestamp()+interval '15 seconds'"
+    )
     await store.renew(gen)
+    assert 150 < await remaining() <= 180
     replies = await asyncio.gather(
         *(store.keys(gen, batch(secrets.token_urlsafe())) for _ in range(2)), return_exceptions=True
     )

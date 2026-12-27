@@ -224,6 +224,10 @@ class Page(Conversation):
 
 
 class Idle(Model):
+    live: bool = False
+    notice: Literal[
+        "", "delayed", "linked_device", "caption", "unverified", "unsupported", "unreadable"
+    ] = ""
     receipts: bool = False
     busy: bool = False
     kind: Literal["idle"] = "idle"

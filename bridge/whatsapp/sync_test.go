@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -424,4 +425,57 @@ func TestStartupQueueRequiresAccessAndBounds(t *testing.T) {
 			t.Fatal("unreported startup overflow")
 		}
 	}
+}
+
+func TestPhoneReadinessAndPrivateNotices(t *testing.T) {
+	b := sampleStream().filter
+	b.client = &whatsmeow.Client{}
+	b.scope.Kind, b.scope.Owner = "scope", b.account
+	b.listenBeforeConnect()
+	defer b.closeStream()
+	raw, _ := json.Marshal(b.scope)
+	h := b.current
+	h.ID++
+	h.Permission = new(int64(1))
+	if b.apply(frame{h, raw}) != nil {
+		t.Fatal("scope failed")
+	}
+	read := func() string {
+		reply, err := readFrame(b.out.(*bytes.Buffer))
+		if err != nil || bytes.Contains(reply.Payload, []byte("private text")) {
+			t.Fatal("bad status or private content")
+		}
+		return string(reply.Payload)
+	}
+	if !strings.Contains(read(), `"state":"syncing"`) {
+		t.Fatal("premature readiness")
+	}
+	dispatch := b.client.DangerousInternals().DispatchEvent
+	poll := func(live bool, notice string) {
+		h.ID++
+		q, _ := json.Marshal(query{Kind: "poll", Account: b.account})
+		if b.readChat(frame{h, q}) != nil {
+			t.Fatal("poll")
+		}
+		var got struct {
+			Live         bool
+			Notice, Kind string
+		}
+		if json.Unmarshal([]byte(read()), &got) != nil || got.Kind != "idle" || got.Live != live || got.Notice != notice {
+			t.Fatal("wrong phone status", got)
+		}
+	}
+	poll(false, "")
+	dispatch(&events.OfflineSyncCompleted{})
+	poll(true, "")
+	phone, _ := types.ParseJID(b.account)
+	info := types.MessageInfo{ID: "sample", Timestamp: time.Now(), MessageSource: types.MessageSource{IsFromMe: true, Chat: phone, Sender: phone}}
+	dispatch(&events.UndecryptableMessage{Info: info})
+	poll(true, "unreadable")
+	poll(true, "")
+	info.Sender.Device = 4
+	dispatch(&events.Message{Info: info, Message: &waE2E.Message{Conversation: new("private text")}})
+	poll(true, "")
+	dispatch(&events.Message{Info: info, Message: &waE2E.Message{Conversation: new("/a private text")}})
+	poll(true, "linked_device")
 }
