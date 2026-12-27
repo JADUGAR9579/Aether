@@ -19,7 +19,18 @@ from ..attachments import MAX_ATTACHMENT_BYTES, scoped_document
 from ..base import Attachment, classify_attachment
 from .access import Access, group_key, group_label, verified
 from .pairing import PairError, masked
-from .protocol import Conversation, Fetch, Idle, Message, Older, Page, Poll, ProtocolError, Transfer
+from .protocol import (
+    Conversation,
+    Fetch,
+    Idle,
+    Message,
+    Older,
+    Page,
+    Poll,
+    ProtocolError,
+    Status,
+    Transfer,
+)
 from .store import Progress, StaleSession, message_identity
 
 
@@ -611,6 +622,14 @@ class Sync:
                         and (result.chat, progress.continuation) not in requested
                     ):
                         chats[result.chat] = None
+                elif (
+                    isinstance(result, Status)
+                    and result.state == "reconnecting"
+                    and result.error == "temporary"
+                    and result.account == access.scope.account
+                ):
+                    self.link.failed.set()
+                    return
                 elif isinstance(result, Idle):
                     if result.receipts and self.link.delivery:
                         self.link.delivery.start()

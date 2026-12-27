@@ -195,6 +195,10 @@ Notable changes to Aether are grouped by release. This project follows
   names, and the reasoning panel explains invalid inputs across apps separately
   from permission denials.
 
+- WhatsApp reconnects when the network connection closes or repeatedly stops
+  responding, even if the account still appears signed in. Aether saves pending
+  session updates before retrying and checks fresh messages received during
+  reconnection against the restored chat permissions.
 - WhatsApp now waits at most 30 seconds between reconnect attempts. After a
   successful connection check, the next interruption starts with a one-second
   retry delay instead of inheriting delays from earlier outages.

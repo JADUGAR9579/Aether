@@ -9,6 +9,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,6 +32,8 @@ type query struct {
 const liveCapacity = 64
 
 type stream struct {
+	mu          sync.Mutex
+	held        []*events.Message
 	fresh       *atomic.Bool
 	receipts    evidence
 	client      *whatsmeow.Client
@@ -53,57 +56,83 @@ func (b *bridge) closeStream() {
 	}
 }
 
-func (b *bridge) holdHistory() {
-	s := &stream{history: make(chan *waE2E.HistorySyncNotification, 1)}
-	b.early = s
-	s.handler = b.client.AddEventHandler(func(event any) {
-		if msg, ok := event.(*events.Message); ok {
-			s.queueHistory(msg)
-		}
-	})
+// Register once before connecting so switching to the verified filter cannot
+// leave a gap or deliver the same event to two different handlers.
+func (b *bridge) listenBeforeConnect() {
+	b.client.AddEventHandler(b.connectionEvent)
+	// Personal permission zero means the first access review is still pending.
+	b.early = b.listen(b.mode == "dedicated" || *b.current.Permission > 0)
+}
+
+func (b *bridge) listen(holdLive bool) *stream {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &stream{
+		client: b.client, ctx: ctx, cancel: cancel, fresh: &b.fresh,
+		live:    make(chan json.RawMessage, liveCapacity),
+		pages:   make(chan json.RawMessage, 1),
+		history: make(chan *waE2E.HistorySyncNotification, 1),
+	}
+	if holdLive {
+		s.held = make([]*events.Message, 0, liveCapacity)
+	}
+	s.handler = b.client.AddEventHandlerWithSuccessStatus(s.receive)
+	return s
 }
 
 func (b *bridge) openStream() {
 	b.closeStream()
-	ctx, cancel := context.WithCancel(context.Background())
-	s := &stream{client: b.client, ctx: ctx, cancel: cancel, fresh: &b.fresh, live: make(chan json.RawMessage, liveCapacity), pages: make(chan json.RawMessage, 1), history: make(chan *waE2E.HistorySyncNotification, 1),
-		filter: &bridge{client: b.client, session: b.session, scope: b.scope, current: b.current, account: b.account, mode: b.mode}}
-	b.stream = s
-	s.handler = b.client.AddEventHandlerWithSuccessStatus(s.receive)
-	if early := b.early; early != nil {
-		b.client.RemoveEventHandler(early.handler)
-		b.early = nil
-		if early.gap.Load() {
-			s.gap.Store(true)
-		}
-		select {
-		case n := <-early.history:
-			select {
-			case s.history <- n:
-			default:
-				s.gap.Store(true)
-			}
-		default:
-		}
+	s := b.early
+	b.early = nil
+	if s == nil {
+		s = b.listen(true)
 	}
+	b.stream = s
+	s.mu.Lock()
+	s.filter = &bridge{
+		client: b.client, session: b.session, scope: b.scope,
+		current: b.current, account: b.account, mode: b.mode,
+	}
+	for _, m := range s.held {
+		s.enqueue(m, "live")
+	}
+	s.held = nil
+	s.mu.Unlock()
 	go s.importHistory()
 }
+
 func (s *stream) receive(event any) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if r, ok := event.(*events.Receipt); ok {
-		s.recordReceipt(r)
+		if s.filter != nil {
+			s.recordReceipt(r)
+		}
 		return true
 	}
 	m, ok := event.(*events.Message)
-	if !ok || s.ctx.Err() != nil {
-		return true
-	}
-	if s.queueHistory(m) {
+	if !ok || s.ctx.Err() != nil || s.queueHistory(m) {
 		return true
 	}
 	origin := "unknown"
 	if s.fresh.Load() && m.SourceWebMsg == nil && m.RetryCount == 0 && m.UnavailableRequestID == "" {
 		origin = "live"
 	}
+	if s.filter == nil {
+		// Never promote offline messages to commands when the scope arrives.
+		if origin != "live" || s.held == nil {
+			return true
+		}
+		if len(s.held) >= liveCapacity || proto.Size(m.RawMessage) > 128<<10 || proto.Size(m.Message) > 128<<10 {
+			s.gap.Store(true)
+			return false
+		}
+		s.held = append(s.held, m)
+		return true
+	}
+	return s.enqueue(m, origin)
+}
+
+func (s *stream) enqueue(m *events.Message, origin string) bool {
 	msg := s.filter.normalize(m, origin)
 	if msg == nil {
 		return true
@@ -531,6 +560,9 @@ func (b *bridge) readChat(f frame) error {
 		case msg := <-s.live:
 			return b.write(msg)
 		default:
+		}
+		if b.needsReconnect() {
+			return b.status("reconnecting", "temporary")
 		}
 		if q.History {
 			select {

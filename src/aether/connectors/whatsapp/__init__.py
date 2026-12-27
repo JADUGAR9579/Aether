@@ -237,9 +237,7 @@ class WhatsAppConnector(OwnerChat):
                     )
                     for task in tasks:
                         task.cancel()
-                if self.failed.is_set():
-                    raise ConnectionError
-                if self._stop.is_set():
+                if self.failed.is_set() or self._stop.is_set():
                     break
                 if clock() >= renew:
                     async with asyncio.timeout(REQUEST_TIMEOUT):
@@ -247,6 +245,10 @@ class WhatsAppConnector(OwnerChat):
                     renew = clock() + RENEW_INTERVAL
                 await self._request(bridge, lease, "ping")
                 self._retry_delay = 1
+            # A lost socket can leave updated device keys in the child. Give it
+            # the same chance to flush them as on a normal stop before retrying.
+            if self.failed.is_set():
+                self.invalidate(outage=True)
             try:
                 status = await self._request(bridge, lease, "unlink" if self._unlink else "stop")
                 self._logout_confirmed = self._unlink and status.error is None
@@ -254,6 +256,8 @@ class WhatsAppConnector(OwnerChat):
                 raise
             except Exception:
                 log.warning("WhatsApp did not confirm shutdown")
+            if self.failed.is_set() and not self._stop.is_set():
+                raise ConnectionError
         finally:
             self.invalidate(outage=not self._stop.is_set())
             if self.sync:

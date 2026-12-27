@@ -302,3 +302,126 @@ func TestPersonalDirectoryBeforeFiltering(t *testing.T) {
 		t.Fatal("lost verified address")
 	}
 }
+
+func TestPollDetectsLostSocketAfterQueuedMessages(t *testing.T) {
+	s := sampleStream()
+	b := s.filter
+	b.stream, b.client, b.session = s, s.client, pending()
+	s.live <- json.RawMessage(`{"kind":"message"}`)
+	for _, want := range []string{"message", "status"} {
+		h := b.current
+		h.ID++
+		q, _ := json.Marshal(query{Kind: "poll", Account: b.account})
+		if err := b.readChat(frame{h, q}); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := readFrame(b.out.(*bytes.Buffer))
+		var got struct{ Kind, State, Error string }
+		if err != nil || json.Unmarshal(reply.Payload, &got) != nil || got.Kind != want || want == "status" && (got.State != "reconnecting" || got.Error != "temporary") {
+			t.Fatal("unexpected poll response", got)
+		}
+	}
+}
+
+func TestKeepAliveRecovery(t *testing.T) {
+	b := sampleStream().filter
+	b.connectionEvent(&events.OfflineSyncCompleted{})
+	b.connectionEvent(&events.KeepAliveTimeout{ErrorCount: 1})
+	if b.stalled.Load() || !b.fresh.Load() {
+		t.Fatal("one slow response should not interrupt chat")
+	}
+	b.connectionEvent(&events.KeepAliveTimeout{ErrorCount: 2})
+	if !b.stalled.Load() {
+		t.Fatal("missed unresponsive socket")
+	}
+	b.connectionEvent(&events.KeepAliveRestored{})
+	if b.stalled.Load() || !b.fresh.Load() {
+		t.Fatal("missed keepalive recovery")
+	}
+	b.connectionEvent(&events.Disconnected{})
+	if b.fresh.Load() {
+		t.Fatal("connection still fresh after disconnect")
+	}
+}
+
+func TestRestoredStreamFiltersLiveMessagesAtActivation(t *testing.T) {
+	b := sampleStream().filter
+	b.client = &whatsmeow.Client{}
+	b.scope.Owner = b.account
+	*b.current.Permission = 1
+	b.listenBeforeConnect()
+	dispatch := b.client.DangerousInternals().DispatchEvent
+	defer b.closeStream()
+	phone, _ := types.ParseJID(b.account)
+	other := types.NewJID("12025550199", types.DefaultUserServer)
+	command := func(id string) *events.Message {
+		return (&events.Message{
+			Info: types.MessageInfo{
+				ID: id, Timestamp: time.Now(),
+				MessageSource: types.MessageSource{IsFromMe: true, Chat: phone, Sender: phone},
+			},
+			RawMessage: &waE2E.Message{Conversation: new("/a /status")},
+		}).UnwrapRaw()
+	}
+	before := command("before")
+	before.Info.DeviceSentMeta = &types.DeviceSentMeta{DestinationJID: b.account}
+	dispatch(before)
+	dispatch(&events.OfflineSyncCompleted{})
+	retry := command("retry")
+	retry.RetryCount = 1
+	dispatch(retry)
+	dispatch(command("first"))
+	dispatch(&events.Message{
+		Info: types.MessageInfo{
+			ID: "filtered", Timestamp: time.Now(),
+			MessageSource: types.MessageSource{Chat: other, Sender: other},
+		},
+		Message: &waE2E.Message{Conversation: new("out of scope")},
+	})
+	b.openStream()
+	dispatch(command("second"))
+	if len(b.stream.live) != 2 {
+		t.Fatal("wrong messages after activation", len(b.stream.live))
+	}
+	for _, id := range []string{"first", "second"} {
+		raw := <-b.stream.live
+		if !bytes.Contains(raw, []byte(`"origin":"live"`)) || !bytes.Contains(raw, []byte(`"message_id":"`+id+`"`)) {
+			t.Fatal("lost live ordering or promoted replay")
+		}
+	}
+}
+
+func TestStartupQueueRequiresAccessAndBounds(t *testing.T) {
+	for _, mode := range []string{"personal", "dedicated"} {
+		b := sampleStream().filter
+		b.client = &whatsmeow.Client{}
+		b.mode = mode
+		b.scope.Owner = b.scope.Direct[0]
+		b.listenBeforeConnect()
+		defer b.closeStream()
+		dispatch := b.client.DangerousInternals().DispatchEvent
+		dispatch(&events.OfflineSyncCompleted{})
+		owner, _ := types.ParseJID(b.scope.Owner)
+		msg := &events.Message{
+			Info: types.MessageInfo{
+				ID: "sample", Timestamp: time.Now(),
+				MessageSource: types.MessageSource{Chat: owner, Sender: owner},
+			},
+			Message: &waE2E.Message{Conversation: new("test")},
+		}
+		for range liveCapacity {
+			if dispatch(msg) {
+				t.Fatal("unexpected overflow")
+			}
+		}
+		failed := dispatch(msg)
+		b.openStream()
+		if mode == "personal" {
+			if failed || len(b.stream.live) != 0 || b.stream.gap.Load() {
+				t.Fatal("retained messages before first personal access review")
+			}
+		} else if !failed || len(b.stream.live) != liveCapacity || !b.stream.gap.Load() {
+			t.Fatal("unreported startup overflow")
+		}
+	}
+}
