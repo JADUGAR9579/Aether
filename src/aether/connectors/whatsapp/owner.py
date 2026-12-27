@@ -98,7 +98,7 @@ class OwnerChat(MessagingConnector):
                 if identity.account != identity.owner or previous is not None:
                     reply_sender = "Aether"
                 elif not re.fullmatch(r"3EB0[A-F0-9]{18}", msg.reply_id) or any(
-                    request == msg.reply_id for request, *_ in self.sync.dialogue
+                    turn.request_id == msg.reply_id for turn in self.sync.dialogue
                 ):
                     reply_sender = "owner"
             elif msg.reply_author == identity.owner:

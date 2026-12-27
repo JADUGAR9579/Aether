@@ -8,6 +8,7 @@ import logging
 import re
 import time
 from collections import deque
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from ...media.store import MediaStoreFull, sniff_media_type
 from ...memory import storage
 from ...memory.enrich import heuristic_floor
 from ...memory.events import IngestResult
+from ...memory.lexical import tokenize
 from ...whatsapp_identity import direct, number, phone
 from ..attachments import MAX_ATTACHMENT_BYTES, scoped_document
 from ..base import Attachment, classify_attachment
@@ -64,6 +66,31 @@ def pressure():
         return False
 
 
+def _excerpt(text, limit):
+    if len(text) <= limit:
+        return text
+    half = (limit - 3) // 2
+    return text[:half] + " … " + text[-half:]
+
+
+@dataclass(frozen=True, repr=False)
+class Exchange:
+    """One delivered owner exchange, never a fresh request or authorization."""
+
+    request_id: str
+    reply_id: str
+    question: str
+    answer: str
+    quote_id: str = ""
+    quote: str = ""
+    sender: str = "unknown"
+    background: tuple[str, ...] = ()
+    checked: tuple[str, ...] = ()
+
+    def matches(self, ref):
+        return bool(ref) and ref in (self.request_id, self.reply_id)
+
+
 class Sync:
     def __init__(self, connector, events, media, processor=None, owner=None, *, budget=None):
         self.budget = budget
@@ -82,7 +109,8 @@ class Sync:
         self.media_worker = None
         self.retained = None
         self.version = 0
-        self.dialogue = deque(maxlen=8)
+        self.dialogue: deque[Exchange] = deque(maxlen=8)
+        self._dialogue_revision = None
         self.established = set()
         self.gap = False
         self.paused = False
@@ -90,10 +118,57 @@ class Sync:
 
     def previous_reply(self, ref) -> str | None:
         # An empty answer identifies a known private exchange, not its content.
-        for _, message_id, _, answer in self.dialogue:
-            if message_id == ref:
-                return answer
+        for turn in self.dialogue:
+            if turn.reply_id == ref:
+                return turn.answer
         return None
+
+    def remember(self, message, reply_id, answer, *, background, checked):
+        self.dialogue.append(
+            Exchange(
+                message.message_id,
+                reply_id,
+                _excerpt(message.text, 1200),
+                _excerpt(answer, 1200),
+                message.reply_to_id,
+                _excerpt(message.reply_to_text, 1600),
+                message.reply_sender,
+                tuple(sorted(background)),
+                tuple(sorted(checked)),
+            )
+        )
+
+    def conversation(self, message):
+        """Keep complete exchanges together. A direct reply selects its thread."""
+        if self._dialogue_revision != message.memory_revision:
+            self.dialogue.clear()
+            self._dialogue_revision = message.memory_revision
+        turns = list(self.dialogue)
+        if message.reply_to_id:
+            ref = message.reply_to_id
+            thread = []
+            for turn in reversed(turns):
+                if turn.matches(ref):
+                    thread.append(turn)
+                    ref = turn.quote_id
+                    if not ref:
+                        break
+            return list(reversed(thread))
+        if len(turns) <= 4:
+            return turns
+        # Reserve the newest exchanges for conversational continuity. A named
+        # topic can bring an older exchange back into the limited prompt.
+        terms = set(tokenize(message.text))
+
+        def overlap(turn):
+            return len(terms.intersection(tokenize(f"{turn.question} {turn.quote} {turn.answer}")))
+
+        older = max(reversed(turns[:-3]), key=overlap)
+        return [older, *turns[-3:]]
+
+    def invalidate_history(self):
+        self.version += 1
+        self.dialogue.clear()
 
     def start(self, access):
         self.retained = access
@@ -105,8 +180,7 @@ class Sync:
         self.wake.set()
 
     def stop(self, *, outage=False):
-        self.version += 1
-        self.dialogue.clear()
+        self.invalidate_history()
         self.established.clear()
         for task in (self.worker, self.media_worker):
             if task and not task.cancelling():
@@ -319,7 +393,7 @@ class Sync:
         count = 0
         async with self.pool.acquire() as conn, conn.transaction():
             await storage.lock_messages(conn)
-            self.version += 1
+            self.invalidate_history()
             before = 2**63 - 1
             while batch := await storage.whatsapp_rows(conn, before):
                 for row in batch:
@@ -445,7 +519,7 @@ class Sync:
                 conn, tag=tag, source=self.cipher.blind_token("source", "whatsapp")
             )
             if deleted or (row and edited):
-                self.version += 1
+                self.invalidate_history()
             if (
                 row
                 and not deleted

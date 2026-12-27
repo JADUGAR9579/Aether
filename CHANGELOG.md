@@ -192,6 +192,16 @@ Notable changes to Aether are grouped by release. This project follows
 - Forgetting a message with a verified exchange link now removes its linked
   reply from the transcript too, so it cannot repeat the forgotten message.
 
+- WhatsApp, Telegram and Discord can use the current conversation to find
+  related activity across connected apps without naming each app. Aether keeps
+  the source of each match and distinguishes previous activity from a live
+  check. Keyword and relationship matching work without Gemini embeddings.
+- WhatsApp now keeps recent questions with their quoted text and answers.
+  Direct replies follow the selected exchange, and naming an earlier topic can
+  bring it back into the conversation. Aether separates relevant app activity
+  from the conversation and no longer mixes saved WhatsApp messages into a
+  general memory search just because the request came from WhatsApp.
+
 - Background feed messages now get the same relevance check across chats,
   including explicit sends and questions. Aether removes internal source tags,
   keeps “no message needed” notes private and suppresses recent repeats per

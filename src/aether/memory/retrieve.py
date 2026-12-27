@@ -41,6 +41,7 @@ from .lexical import LexicalHit, LexicalIndex
 from .mail import parse_addresses
 from .query import Routing
 from .summaries import DAILY, WEEKLY
+from .topics import Topic, app_text, related_activity
 from .views import AttentionItem, Commitment, Views
 
 log = logging.getLogger("aether.memory.retrieve")
@@ -101,6 +102,7 @@ class Candidate:
     urgency: int = 0
     salience: float = 0.0
     neighbor: bool = False
+    related: bool = False
     # the cosine this candidate came from, when the vector list contributed
     # it — the gate's paraphrase evidence (0.0 for lexical-only hits)
     vector_similarity: float = 0.0
@@ -151,6 +153,7 @@ class Retriever:
         routing: Routing,
         *,
         query_embed: Any = None,
+        topic: Topic | None = None,
         now: datetime | None = None,
         exclude_event_ids: set[int] | None = None,
         budget_chars: int | None = None,
@@ -161,8 +164,10 @@ class Retriever:
         now = now or datetime.now(UTC)
         excluded = exclude_event_ids or set()
         notes: list[str] = list(routing.notes)
-        lists = await self._lists(routing, query_embed, now, notes)
+        lists = await self._lists(routing, query_embed, now, notes, topic)
         candidates = self._fuse(lists, routing, now, excluded)
+        if topic and routing.needs_search:
+            candidates = self._conversation_hits(candidates, routing, topic, excluded, now)
         selected = await self._select(candidates, routing)
         packed = await self._pack(
             selected,
@@ -184,6 +189,7 @@ class Retriever:
         query_embed: Any,
         now: datetime,
         notes: list[str],
+        topic: Topic | None = None,
     ) -> list[list[Candidate]]:
         """Every retriever, each failure costing its own list and never the
         question. Vector degradation is announced, not silent."""
@@ -219,7 +225,7 @@ class Retriever:
                 if query_embed is not None:
                     q = await query_embed
                 else:
-                    q = await self._vectors.embed_query(routing.text)
+                    q = await self._vectors.embed_query(topic.query if topic else routing.text)
                 if q is not None:
                     hits = await self._vectors.search_vector(q, limit=self._cfg.rank_pool)
                     vector_list = [
@@ -321,6 +327,9 @@ class Retriever:
                     by_chunk[key] = candidate
                 else:
                     existing.rrf += 1.0 / (self._cfg.rrf_k + rank + 1)
+                    existing.vector_similarity = max(
+                        existing.vector_similarity, candidate.vector_similarity
+                    )
 
         for candidate in by_chunk.values():
             event = self._index.get(candidate.event_id)
@@ -337,6 +346,53 @@ class Retriever:
             key=lambda candidate: (-candidate.score, -candidate.occurred_at.timestamp()),
         )
         return ranked
+
+    def _conversation_hits(self, candidates, routing, topic, excluded, now):
+        """Prefer actual topic evidence over recency, then add linked app records."""
+        source = routing.filters.source
+        anchors = set()
+        keep = []
+        for candidate in candidates:
+            if source and candidate.source != source:
+                continue
+            overlap = topic.matches(candidate.text)
+            semantic = candidate.vector_similarity >= self._cfg.gate_min_vector
+            if not (
+                overlap
+                or semantic
+                or candidate.entity_match
+                or routing.filters.doc_ref
+                or routing.filters.location
+            ):
+                continue
+            if overlap >= 2 or semantic:
+                anchors.add(candidate.event_id)
+            candidate.related = bool(overlap or semantic)
+            candidate.score += min(3, overlap) * 0.15 + (
+                candidate.vector_similarity if semantic else 0
+            )
+            keep.append(candidate)
+        if not (routing.filters.doc_ref or routing.filters.location):
+            # Only hot rows; no database round trip or per-edge model call.
+            records = {e.id: e for e in self._index.recent(limit=100)}
+            for event_id in anchors:
+                if event := self._index.get(event_id):
+                    records[event.id] = event
+            visible = [
+                e
+                for e in records.values()
+                if (not source or e.source == source) and self._in_window(e.occurred_at, routing)
+            ]
+            used = excluded | {hit.event_id for hit in keep}
+            for event in related_activity(topic, visible, anchors=anchors, limit=12):
+                if event.id in used:
+                    continue
+                candidate = self._candidate_from_event(event)
+                candidate.text = app_text(event)[:600]
+                candidate.related = True
+                candidate.score = self._signals(candidate, now) + 0.5
+                keep.append(candidate)
+        return sorted(keep, key=lambda hit: hit.score, reverse=True)
 
     def _signals(self, candidate: Candidate, now: datetime) -> float:
         """Recency decay, entity match, urgency and salience — weights from
@@ -415,7 +471,7 @@ class Retriever:
         top = max(candidate.score for candidate in pool) or 1.0
         if candidate.score / top < self._cfg.gate_min_score:
             return False
-        if candidate.entity_match:
+        if candidate.entity_match or candidate.related:
             return True
         if candidate.vector_similarity >= self._cfg.gate_min_vector:
             return True
@@ -637,6 +693,8 @@ class Retriever:
 
         for candidate in selected:
             citation = self._citation(candidate, zone)
+            if candidate.related and candidate.source:
+                citation += f" [from {candidate.source}]"
             body = candidate.text if scoped else _clip(candidate.text, 600)
             line = f"{citation} {body}".strip()
             if not add(

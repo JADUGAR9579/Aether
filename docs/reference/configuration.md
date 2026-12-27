@@ -217,7 +217,7 @@ authz:
 | `audio_model` | empty | Same as `image_model` |
 | `video_model` | empty | Same as `image_model` |
 | `salience_model` | empty | `off` disables the first pass, `default` uses the main model |
-| `embedding_model` | `off` | A Gemini model turns memory search on; `off` leaves it off. On requires `GEMINI_API_KEY`. |
+| `embedding_model` | `off` | A Gemini embedding model adds semantic search and requires `GEMINI_API_KEY`. With `off`, topic matching and keyword search over indexed material still work. The reply model is independent. |
 | `max_tokens` | `16000` | Reply ceiling. Do not lower it to save time. |
 
 ### `agent`

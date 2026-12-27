@@ -113,14 +113,21 @@ mean WhatsApp hasn't shared that conversation with Aether.
 
 For a follow-up, use `/a` again or reply directly to a recent Aether answer
 on your phone. Aether keeps up to eight exchanges in memory for the current
-connection. It keeps the question alone when the answer used private history or a quote.
-Changing access or reconnecting clears this context. After that, use `/a`
-and include the name or question again.
+connection, including short excerpts of quoted text, your questions and its
+answers. Replying directly selects that thread. Otherwise Aether uses recent
+exchanges and can bring an earlier topic back when you name it. There’s no fixed
+phrase or time limit. Reconnecting or changing access clears this window. It
+does not keep file extracts or answers from saved-history lookups.
+
+For example, reply to a note with `/a what's this?`, then ask `/a how would
+that work in practice?`. Aether can use the note and the explanation together.
+You can still ask it to compare the note with a specific email or calendar
+entry. Recent app activity is separate from what you said in this chat.
 
 Decision Traces show WhatsApp requests, tool calls, rulings and replies just
-like Telegram and Discord. Turns that read saved WhatsApp history keep your
-request and tool outcomes visible, while omitting recalled messages and the
-derived reply. Turns interrupted by an access change stay redacted as
+like Telegram and Discord. Turns that use quotes or saved WhatsApp history keep
+your request and tool outcomes visible, while omitting the private material and
+the derived reply. Turns interrupted by an access change stay redacted as
 **Private WhatsApp request**.
 
 With WhatsApp enabled, eligible private owner chats on Telegram, Discord and

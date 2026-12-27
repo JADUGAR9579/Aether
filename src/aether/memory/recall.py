@@ -18,6 +18,7 @@ from .pipeline import PipelineResult
 from .query import classify, live_lookup, refers_back, time_intent
 from .retrieve import Packed
 from .storage import work_outcomes, work_rows
+from .topics import Topic
 from .verify import SourceSpan
 
 log = logging.getLogger(__name__)
@@ -110,6 +111,7 @@ class ScopedRead:
         self.reply_kind = ""
         self.reply_reference = ""
         self.dialogue = ""
+        self.topic_history = []
         self.owner_reports = {}
         self.ids = set()
         self.gaps = set()
@@ -563,6 +565,8 @@ class ScopedRead:
                     if self.intent == "current":
                         self.dialogue = line
                     self.owner_reports[line] = row["text"]
+                    if not search:
+                        self.topic_history.append(row["text"])
                     context.append(line)
                     room -= len(line) + 1
                 continue
@@ -575,12 +579,17 @@ class ScopedRead:
             )
             span = SourceSpan("Earlier request", row["text"], reason)
             used = self._add(span, context, room)
+            if used and not search:
+                self.topic_history.append(row["text"])
             room -= used
             if used and direct and not quoted and anchors.get(exchange, {}).get("dialogue"):
                 # This implicit link points to standalone conversation, not
                 # missing external evidence. Still block effects on that basis.
                 self.dialogue = context[-1]
         lines.extend(reversed(context))
+        if not search:
+            # Only use earlier questions that fit this authorized read set.
+            self.topic_history.reverse()
 
         # Restore wording only from a delivered, standalone reply. A transcript
         # row alone cannot establish provenance, even within the same scope.
@@ -773,6 +782,8 @@ class ScopedRead:
         result = PipelineResult(classify(text, focus=self.focus), Packed(gate="skip"))
         if self.pipeline and room > 0:
             try:
+                if not search and not self.gaps and not self.ambiguity and not self.comparison:
+                    options["topic"] = Topic.for_turn(text, previous=self.topic_history)
                 result = await self.pipeline.run(
                     text,
                     focus=self.focus,

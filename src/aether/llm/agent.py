@@ -164,6 +164,7 @@ async def run_tool_loop(
     on_results: Callable[[list[ToolCall], list[ToolResult]], None] | None = None,
     repeat_gate: RepeatGate | None = None,
     preflight: Callable[[list[ToolCall]], Awaitable[dict[str, ToolResult]]] | None = None,
+    conversation_system: str | None = None,
 ) -> tuple[Turn, list[Message]]:
     """Run reason -> act -> observe until the model replies without tool calls.
 
@@ -201,9 +202,18 @@ async def run_tool_loop(
             {spec.name: deepcopy(spec.input_schema) for spec in offered} if not preflight else {}
         )
         await require_access()
-        turn = await provider.complete(system, history, offered)
+        turn = await provider.complete(conversation_system or system, history, offered)
         total = total + turn.usage
         _check_turn(turn)
+        if conversation_system:
+            # The optional first offer is reply-only. Any request for more
+            # capabilities opens the normal gate on the unchanged history.
+            # Never dispatch, replay or trust arguments from this step.
+            conversation_system = None
+            if turn.tool_calls and not (
+                len(turn.tool_calls) == 1 and terminal and turn.tool_calls[0].name in terminal
+            ):
+                continue
         turn.confirm_repeat = False
         if not turn.tool_calls:
             # a blank or a bare placeholder never joins the history: it is

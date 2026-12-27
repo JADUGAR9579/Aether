@@ -375,6 +375,25 @@ binding start with fresh conversation context. Do not downgrade to an older
 reader that ignores these boundaries. Isolation does not erase stored records,
 undo completed actions or retract data already sent to a provider.
 
+#### Conversation-aware search
+
+On WhatsApp, Telegram and Discord, the current request controls the operation.
+A quote or an earlier question from the same permitted conversation can supply
+a search hint for a short follow-up. Hints do not authorize actions, resolve
+approval targets or enter the shared rewrite cache. The scoped work allocator
+uses only questions that fit its authorized context. A new subject can replace
+the hint. Explicit searches remain independent of the automatic context.
+
+With `memory.query_pipeline` enabled, keyword and optional semantic retrieval
+share that topic. For each turn Aether considers up to 100 recent in-memory
+records and directly matching indexed records. It can follow one link through
+a shared project, repository, issue key or document URL. A shared person needs
+a matching topic term as well. Matches retain their sources and timestamps;
+they suggest context, not a confirmed relationship or proof of current status.
+No separate graph database, persistent relationship rows or extra model call
+are needed to select these links. This cannot find information the connectors
+have not supplied. A fresh check still uses a connected app when available.
+
 #### Weekly conversation sessions
 
 The ordinary owner chat path groups eligible `chat_messages` by the Monday
@@ -389,6 +408,20 @@ eight messages and roughly 6,000 characters, reduced when other inputs need
 space. A long last exchange is excerpted. The current request and explicit
 quote stay separate. Automatic memory retrieval, the optional scoped work
 allocator and the separate WhatsApp path keep their own rules.
+
+WhatsApp keeps up to eight delivered exchanges in the current connection,
+not in the weekly transcript. Each includes the request and reply IDs, bounded
+text, quote attribution and separate labels for available app background and
+successful reads. A direct reply follows the linked exchanges. Otherwise the
+window favors the latest three exchanges and a fourth selected by topic overlap,
+breaking ties by recency. It drops whole older exchanges to fit the prompt.
+Reconnecting, permission changes and history invalidation clear the window.
+
+When a WhatsApp turn has a quote or prior conversation, the first offer lets
+the model answer, clarify or request the full tools. The last option starts a
+normal proposal round with the same history, preferences and time. A routing
+proposal cannot run an action. Both calls count toward usage and share the
+turn timeout. No extra model call is needed for a direct answer.
 
 On an owner turn, `memory_search` accepts `source` (`auto`, `memory` or
 `conversation`). Automatic lookup routes chat questions to the transcript and

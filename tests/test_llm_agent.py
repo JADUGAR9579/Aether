@@ -372,3 +372,33 @@ async def test_provider_cannot_expand_its_offer():
     _, history = await run_tool_loop(provider, "", [], [], executor)
     assert not executor.calls
     assert history[1].blocks[0].status == "refused"
+
+
+async def test_conversation_first_drops_unoffered_action_and_counts_both_calls():
+    provider = FakeProvider(
+        [
+            Turn(
+                tool_calls=[
+                    ToolCall(id="unsafe", name="send_mail", arguments={"body": "must not replay"})
+                ],
+                usage=Usage(input_tokens=10),
+            ),
+            Turn(text="Which address?", usage=Usage(input_tokens=20)),
+        ]
+    )
+    executor = FakeExecutor()
+    offers = iter([[_spec("request_tools")], [_spec("send_mail")]])
+    final, history = await run_tool_loop(
+        provider,
+        "full",
+        [Message.user("Email them")],
+        lambda *_: next(offers),
+        executor,
+        conversation_system="conversation",
+        terminal={"message__send"},
+    )
+    assert not executor.calls and final.usage.input_tokens == 30
+    assert [c[0] for c in provider.calls] == ["conversation", "full"]
+    assert "must not replay" not in str(history) and "must not replay" not in str(
+        provider.calls[1][1]
+    )

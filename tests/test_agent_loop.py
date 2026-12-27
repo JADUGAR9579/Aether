@@ -3736,14 +3736,17 @@ async def test_whatsapp_history_advances_without_hiding_interleaved_live_event()
 
 async def test_whatsapp_recall_is_ephemeral():
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, Mock
 
     provider = FakeProvider(
         [
+            Turn(tool_calls=[ToolCall(id="open", name="request_tools")]),
             Turn(
                 text="",
                 tool_calls=[
-                    ToolCall(id="search", name="memory_search", arguments={"query": "comet"})
+                    ToolCall(
+                        id="search", name="memory_search", arguments={"query": "WhatsApp: comet"}
+                    )
                 ],
             ),
             Turn(
@@ -3783,7 +3786,8 @@ async def test_whatsapp_recall_is_ephemeral():
     identity = WhatsAppOrigin("account", "owner", "owner", 1, 1, 1)
     sync = SimpleNamespace(
         version=1,
-        dialogue=[],
+        conversation=Mock(return_value=[]),
+        remember=Mock(),
         authorized=AsyncMock(return_value=True),
         recall=AsyncMock(return_value="scoped result"),
     )
@@ -3806,7 +3810,12 @@ async def test_whatsapp_recall_is_ephemeral():
         ],
         [],
     )
-    assert "scoped result" in _held_contents(provider, 1)
+    assert {spec.name for spec in provider.calls[0][2]} == {
+        "message__send",
+        "message__ask",
+        "request_tools",
+    }
+    assert "scoped result" in _held_contents(provider, 2)
     assert "scoped result" not in str(kit.traces.created)
     assert "scoped reply" not in str(kit.traces.created)
     assert "scoped reasoning" not in str(kit.traces.created)
@@ -3827,7 +3836,7 @@ async def test_whatsapp_recall_is_ephemeral():
 
 async def test_whatsapp_turn_records_visible_trace_like_other_chats():
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
+    from unittest.mock import AsyncMock, Mock
 
     from aether.agent.traces import panel_payload
     from aether.origin import WhatsAppOrigin
@@ -3848,7 +3857,8 @@ async def test_whatsapp_turn_records_visible_trace_like_other_chats():
     identity = WhatsAppOrigin("account", "owner", "owner", 1, 1, 1)
     sync = SimpleNamespace(
         version=1,
-        dialogue=[],
+        conversation=Mock(return_value=[]),
+        remember=Mock(),
         authorized=AsyncMock(return_value=True),
         recall=AsyncMock(return_value=""),
     )
@@ -3882,3 +3892,48 @@ async def test_whatsapp_turn_records_visible_trace_like_other_chats():
     assert view["calls"][0]["plain"] == "Checking mail"
     assert view["calls"][0]["decision"] == "allow"
     assert view["reply"] == "Two unread emails."
+
+
+async def test_whatsapp_does_not_mix_saved_chat_into_general_memory_search():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from aether.origin import WhatsAppOrigin
+
+    def lookup(query):
+        return Turn(
+            text="",
+            tool_calls=[ToolCall(id=query, name="memory_search", arguments={"query": query})],
+        )
+
+    provider = FakeProvider([lookup("comet"), lookup("WhatsApp: comet"), Turn(text="Done")])
+    kit = LoopKit(provider, config_manager=FakeConfigManager())
+    identity = WhatsAppOrigin("account", "owner", "owner", 1, 1, 1)
+    sync = SimpleNamespace(
+        version=1,
+        conversation=Mock(return_value=[]),
+        remember=Mock(),
+        authorized=AsyncMock(return_value=True),
+        recall=AsyncMock(return_value="WhatsApp message about comet"),
+    )
+    kit.events.whatsapp = sync
+    kit.connector.name = "whatsapp"
+    kit.connector.identity = identity
+    kit.connector.approval_destination = identity.destination
+    kit.connector.sync = sync
+    await kit.loop._turn(
+        [
+            InboundMessage(
+                "whatsapp",
+                "owner",
+                "Compare the comet notes to WhatsApp",
+                "chat",
+                message_id="1",
+                whatsapp=identity,
+            )
+        ],
+        [],
+    )
+    assert "WhatsApp message about comet" not in _held_contents(provider, 1)
+    assert "WhatsApp message about comet" in _held_contents(provider, 2)
+    sync.recall.assert_awaited_once_with({"query": "WhatsApp: comet"})
