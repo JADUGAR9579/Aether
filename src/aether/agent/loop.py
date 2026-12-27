@@ -5081,9 +5081,12 @@ class AgentLoop:
                     continue
                 if _feed_words(strip_source_tags(text)) == _feed_words(reply):
                     blocked.add(row["surface"])
-            elif row.get("direction") == "in" and target:
-                if len(target & _significant_tokens(text)) / len(target) >= 0.6:
-                    blocked.add(row["surface"])
+            elif (
+                row.get("direction") == "in"
+                and target
+                and len(target & _significant_tokens(text)) / len(target) >= 0.6
+            ):
+                blocked.add(row["surface"])
         return blocked
 
     async def _settle_inbound(
