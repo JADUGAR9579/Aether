@@ -203,6 +203,14 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Fixed
 
+- WhatsApp and Telegram keep the selected file across consecutive follow-ups, including
+  short questions about the latest rows in a table. File lookup covers matches
+  in different sections, and answer verification no longer drops supported
+  numbers just because the evidence came from a file instead of app history.
+
+- Replies, notifications and panel text now use plain words for internal
+  source references and avoid leaving empty citation brackets behind.
+
 - Forgetting a message with a verified exchange link now removes its linked
   reply from the transcript too, so it cannot repeat the forgotten message.
 

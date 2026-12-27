@@ -273,3 +273,35 @@ async def test_memory_search_is_capped_per_turn() -> None:
 
     assert result.is_error is True
     assert "maximum number of times" in result.content
+
+
+async def test_file_numbers_require_an_excerpt_visible_on_this_turn():
+    from aether.llm.types import Message
+    from aether.memory.uploads import FileContext
+
+    provider = FakeProvider([])
+    kit = LoopKit(provider)
+    result = await _pipeline().run("Which room?")
+    files = FileContext(
+        prompt='{"file":"schedule 96302.txt","earlier question":"Is it 96303?","excerpt":"Jess 96301"}',
+        evidence=("Jess 96301",),
+    )
+    for visible, number, confirmed in (
+        (True, "96301", True),
+        (True, "96302", False),
+        (True, "96303", False),
+        (False, "96301", False),
+    ):
+        history = [
+            Message.user(files.prompt),
+            Message.user(files.prompt if visible else "Which room?"),
+        ]
+        reply, _, _ = await kit.loop._verified_reply(
+            provider,
+            f"The room is {number}.",
+            history,
+            result,
+            messages=[_msg("Which room?")],
+            files=files,
+        )
+        assert (number in reply) == confirmed

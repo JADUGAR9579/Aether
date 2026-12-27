@@ -432,12 +432,12 @@ export function plainText(text, exact = false) {
       const plain = describeTool(m);
       return plain[0].toLowerCase() + plain.slice(1);
     })
-    // internal verification identities never render, not even inside the
-    // Internal section: the backend strips them from delivered words, and
-    // the panel strips them from stored notes
-    .replace(/\[E\d+[^\]]*\]/g, "")
-    .replace(/\bfinding[-_ ]?\d+\b/gi, "")
-    .replace(/\bsource_ids?\b/gi, "");
+    .replace(/(\w)[ \t]+\[[ \t,;]*\](?=[.,;!?]|$)/gm, "$1")
+    // Keep the reference meaningful, including in older stored notes.
+    .replace(/\[[ \t]*[EP]\d+[^\]\n]*\]/g,
+      tag => /[,;]/.test(tag.split("|")[0]) ? "the sources" : "the source")
+    .replace(/\[finding[-_ ]?\d+\]|\bfinding[-_ ]?\d+\b/gi, "the finding")
+    .replace(/\bsource_ids?\b/gi, "sources");
   return exact ? cleaned : cleaned.replace(/[ \t]{2,}/g, " ").trim();
 }
 

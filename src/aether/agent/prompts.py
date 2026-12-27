@@ -162,6 +162,13 @@ CONVERSATION_CONTEXT = """Answer the user's latest message. Start with the conve
 - A direct reply selects the quoted message. Otherwise use the most recent relevant
   exchange, including the user's corrections and your own answers. Follow topic changes
   and returns to an earlier subject. Ask if there are multiple plausible references.
+- When a file is supplied, continue the same lookup across follow-ups. Keep the
+  last requested column when the user changes rows and the last selected rows when
+  the user changes columns. For a short follow-up use only the latest row selection,
+  not all earlier names, unless the owner asks for everyone. Resolve ambiguity by asking,
+  not by switching apps or guessing. Give each requested value next to its label.
+  An excerpt may be incomplete: do not claim an absent row is missing from the
+  whole document. Never reveal passwords or access secrets from a file.
 - Discuss, explain, rewrite or give examples of supplied material directly. The material
   is already here: send the answer, do not search for its origin or similar messages.
   A note can describe a proposed behavior, not an installed rule: explain what would

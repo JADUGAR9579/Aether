@@ -1331,7 +1331,7 @@ class FakeTraces:
                             "name": "mail__send_message",
                             # the model's own sentence, attached as `_plain`
                             # and recorded by _note_call — the new-row path
-                            "plain": "Emailing Sam the Thursday confirmation",
+                            "plain": "Emailing Sam the Thursday confirmation. I checked [E99, P2] and resolved finding-7 [].",
                             "params": {"to": "sam@example.com", "subject": "Re: Thursday"},
                             "decision": "require_approval",
                             "matched_rule": "builtin:risky",

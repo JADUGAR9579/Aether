@@ -114,6 +114,7 @@ def test_plain_renderings_against_the_fixture(page, live_server, token) -> None:
     assert "Approval #1 — Sending" in text
     # the model's own `plain` sentence wins where the loop recorded one
     assert "Emailing Sam the Thursday confirmation" in text
+    assert "I checked the sources and resolved the finding." in text
     assert "The WhatsApp message is queued. It hasn't been sent yet." in text
     assert "WhatsApp didn't confirm the message" in text
     assert "write-99" not in text and "Synthetic message" not in text

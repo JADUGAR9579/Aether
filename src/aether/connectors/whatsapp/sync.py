@@ -86,6 +86,7 @@ class Exchange:
     sender: str = "unknown"
     background: tuple[str, ...] = ()
     checked: tuple[str, ...] = ()
+    file_refs: tuple[str, ...] = ()
 
     def matches(self, ref):
         return bool(ref) and ref in (self.request_id, self.reply_id)
@@ -123,7 +124,7 @@ class Sync:
                 return turn.answer
         return None
 
-    def remember(self, message, reply_id, answer, *, background, checked):
+    def remember(self, message, reply_id, answer, *, background, checked, file_refs=()):
         if self._dialogue_revision != message.memory_revision:
             self.dialogue.clear()
             self._dialogue_revision = message.memory_revision
@@ -138,6 +139,7 @@ class Sync:
                 message.reply_sender,
                 tuple(sorted(background)),
                 tuple(sorted(checked)),
+                file_refs,
             )
         )
 
@@ -149,6 +151,8 @@ class Sync:
         turns = list(self.dialogue)
         if message.reply_to_id:
             ref = message.reply_to_id
+            if message.reply_file_context:
+                return [turn for turn in turns if ref in turn.file_refs][-4:]
             thread = []
             for turn in reversed(turns):
                 if turn.matches(ref):

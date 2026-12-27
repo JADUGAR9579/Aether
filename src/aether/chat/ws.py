@@ -27,6 +27,7 @@ class ChatHistory:
         text: str,
         *,
         exchange: str = "",
+        file_refs: tuple[str, ...] = (),
         at: datetime | None = None,
     ) -> None:
         scope = current_scope()
@@ -49,7 +50,17 @@ class ChatHistory:
                 at if isinstance(at, datetime) and at.utcoffset() is not None else None,
             )
             blob = self._cipher.encrypt_json(
-                {"text": text, "surface": surface, "scope": key, "exchange": exchange},
+                {
+                    "text": text,
+                    "surface": surface,
+                    "scope": key,
+                    "exchange": exchange,
+                    **(
+                        {"files": file_refs}
+                        if exchange and direction == "out" and file_refs
+                        else {}
+                    ),
+                },
                 aad=f"chat_messages:payload_enc:{row['id']}",
             )
             await conn.execute(
@@ -87,6 +98,11 @@ class ChatHistory:
                     "text": payload.get("text", ""),
                     "at": row["created_at"].isoformat(),
                     **({"exchange": payload.get("exchange", "")} if scoped else {}),
+                    **(
+                        {"file_refs": tuple(payload["files"])}
+                        if scoped and payload.get("files")
+                        else {}
+                    ),
                 }
             )
         return out

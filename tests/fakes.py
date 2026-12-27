@@ -461,7 +461,9 @@ class FakeTranscript:
         ]
         self.appended: list[tuple[str, str, str]] = []
 
-    async def append(self, surface: str, direction: str, text: str, *, exchange="") -> None:
+    async def append(
+        self, surface: str, direction: str, text: str, *, exchange="", file_refs=()
+    ) -> None:
         self.appended.append((surface, direction, text))
         self.rows.append(
             {
@@ -470,6 +472,7 @@ class FakeTranscript:
                 "text": text,
                 "at": "",
                 "scope": scope_key(),
+                **({"exchange": exchange, "file_refs": file_refs} if file_refs else {}),
             }
         )
 
