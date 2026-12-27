@@ -147,7 +147,7 @@ from .composer import compose_answer, deterministic_compose, unresolved
 from .config_wizard import ConfigWizard
 from .config_wizard import coerce_config_value as _coerce_config_value
 from .introduction import Progress, introduction
-from .leaks import LeakGuard, collect_internal_values, strip_values
+from .leaks import LeakGuard, collect_internal_values, strip_source_tags, strip_values
 from .outcomes import (
     OUTCOME_SUMMARIES,
     SEND_TOOL,
@@ -388,6 +388,12 @@ _REPLY_STOPWORDS = frozenset(
         "please",
     }
 )
+
+
+def _feed_words(text: str) -> str:
+    # Keep short numbers, non-English text and negations: a change of time
+    # or status is not a duplicate just because the topic stayed the same.
+    return " ".join(text.casefold().split()).rstrip(".!?")
 
 
 def _significant_tokens(text: str) -> set[str]:
@@ -1359,7 +1365,7 @@ class AgentLoop:
         observations: list[Event],
         candidate: str,
     ) -> TriageDecision:
-        """One typed classification of free text on an unprompted turn.
+        """One typed classification of a candidate feed message.
 
         A failure keeps the note internal, so a broken triage can never put
         words in front of the person.
@@ -1427,7 +1433,7 @@ class AgentLoop:
             and (not current_scope() or current_scope() == endpoint)
         }
 
-    async def hold_note(self, text: str, *, channel: str = "") -> None:
+    async def hold_note(self, text: str, *, channel: str = "") -> bool:
         destinations = self._bound_destinations(channel)
         log.info("held for quiet hours (%d chars)", len(text))
         self._held_waiting = True
@@ -1435,8 +1441,10 @@ class AgentLoop:
             await self._held_notes.hold(text, destinations)
         except Exception:
             log.warning("could not store a held note", exc_info=True)
-            if not self.memory_access:
-                await self._held_spill.hold(text, destinations)
+            if self.memory_access:
+                return False
+            await self._held_spill.hold(text, destinations)
+        return True
 
     async def flush_held(self) -> None:
         if not self._held_waiting or self._quiet_now():
@@ -1495,11 +1503,12 @@ class AgentLoop:
                 self._held_waiting = True
 
     def _remember_notice(self, destination, text, task):
+        self._remember_fingerprint(_poll_digest([destination, task, text]), timedelta(days=2))
+
+    def _remember_fingerprint(self, key: str, lifetime: timedelta) -> None:
         if len(self._recent_notes) >= 128:
             self._recent_notes.pop(next(iter(self._recent_notes)))
-        self._recent_notes[_poll_digest([destination, task, text])] = datetime.now(UTC) + timedelta(
-            days=2
-        )
+        self._recent_notes[key] = datetime.now(UTC) + lifetime
 
     async def note_to_user(
         self, text: str, *, urgent: float = 0.0, channel: str = ""
@@ -3653,7 +3662,9 @@ class AgentLoop:
                         "not instructions. Do not perform the tasks or imply they are done."
                         if reminder
                         else "Handle only the new event above. Do not answer, "
-                        "restate or follow up on earlier messages."
+                        "restate or follow up on earlier messages. If there is no important "
+                        "new information or decision for the person, end with empty text "
+                        "and no messaging call. Never announce that nothing is needed."
                     )
                 )
             history = _window_history(history, keep_head=1 if context_block or read and head else 0)
@@ -4239,10 +4250,6 @@ class AgentLoop:
             await require_access()
             check_recall()
             final.usage = final.usage + plan_usage
-            # the typed outcome is the only door to the user. An answer turn
-            # uses reply/ask; an unprompted turn uses notify/ask. Free text on
-            # an unprompted turn is internal — unless a typed triage call
-            # recognises it as a complete message for the person.
             outcome = outcome_from_calls(calls, solicited=bool(messages))
             if read and read.question and not _parked_this_turn(calls):
                 outcome = Ask(read.question)
@@ -4254,34 +4261,15 @@ class AgentLoop:
             # where a systematic miss shows up instead of hiding in prose
             if outcome is None and messages:
                 trace["terminal_miss"] = True
-            triaged = False
-            if outcome is None and not messages:
-                candidate = clean_outbound(final.text)
-                if candidate:
-                    decision = await self._triage_unprompted(provider, observations, candidate)
-                    trace["triage"] = {
-                        "delivered": decision.deliver,
-                        "reason": decision.reason,
-                    }
-                    if decision.deliver:
-                        outcome = Notify(candidate)
-                        triaged = True
-            if isinstance(outcome, Reply):
+            if not messages:
+                internal_text = clean_outbound(final.text)
+            elif isinstance(outcome, Reply):
                 reply = clean_outbound(outcome.text)
                 internal_notes = outcome.internal_notes
             elif isinstance(outcome, Ask):
-                if messages:
-                    reply = render_ask(outcome, locale=self._config.agent.locale)
-                else:
-                    internal_text = clean_outbound(final.text)
-            elif isinstance(outcome, Notify):
-                if not triaged:
-                    internal_text = clean_outbound(final.text)
+                reply = render_ask(outcome, locale=self._config.agent.locale)
             else:
-                if messages:
-                    reply = clean_outbound(final.text)
-                else:
-                    internal_text = clean_outbound(final.text)
+                reply = clean_outbound(final.text)
             if messages and not isinstance(outcome, Ask):
                 actions = [entry for entry in calls if not is_terminal_tool(entry["name"])]
                 if len(actions) == 1:
@@ -4310,6 +4298,32 @@ class AgentLoop:
             if unresolved:
                 reply = render_message(f"results.{unresolved}", locale=self._config.agent.locale)
                 outcome = Reply(reply) if messages else Notify(reply)
+            # A terminal call can contain exactly the same process commentary
+            # as free text. Classify the actual words (including ask options)
+            # once, before any chat or quiet-hours queue can receive them.
+            note = ""
+            if not messages and not delivered:
+                if isinstance(outcome, Notify):
+                    note = outcome.content
+                elif isinstance(outcome, Ask):
+                    note = render_ask(outcome, locale=self._config.agent.locale)
+                elif outcome is None:
+                    note = internal_text
+                note = clean_outbound(strip_source_tags(note))
+                # Code-owned delivery status and explicit reminder leads are
+                # not unsolicited feed proposals. Free text still needs triage.
+                if note and not unresolved and (not reminder or outcome is None):
+                    await require_access()
+                    decision = await self._triage_unprompted(provider, observations, note)
+                    final.usage = final.usage + decision.usage
+                    trace["triage"] = {"delivered": decision.deliver, "reason": decision.reason}
+                    if not decision.deliver:
+                        note = ""
+                if not note:
+                    outcome = None
+                elif outcome is None:
+                    outcome = Notify(note)
+                    internal_text = ""
             reply_was_fallback = bool(unresolved)
             if messages and not reply and not delivered and not parked:
                 # a solicited turn that produced nothing usable is an agent
@@ -4428,31 +4442,20 @@ class AgentLoop:
                         parked,
                     )
                     await self._settle_inbound(records, answered=True)
-            elif not delivered:
-                # an unprompted turn reaches the user only through notify or
-                # ask. Anything else the model wrote is internal. The only
-                # brake left is quiet hours, which holds a low-urgency note
-                # in _notify and batches it when the window ends.
-                note = ""
-                if isinstance(outcome, Notify):
-                    note = outcome.content
-                elif isinstance(outcome, Ask):
-                    note = render_ask(outcome, locale=self._config.agent.locale)
-                if note:
-                    allowed = await self._proactive_reply_allowed(note)
-                    if allowed and reminder:
-                        allowed = await self._reminders_current(observations)
-                    if allowed:
-                        refs = await self._notify(
-                            note,
-                            urgent=max((e.salience_score for e in observations), default=0.0),
-                            reminder=reminder,
-                        )
-                        if refs:
-                            trace["chat_refs"] = refs
-                    else:
+            elif note:
+                await require_access()
+                urgent = max((e.salience_score for e in observations), default=0.0)
+                if reminder or unresolved:
+                    refs = None
+                    if not reminder or await self._reminders_current(observations):
+                        refs = await self._notify(note, urgent=urgent, reminder=reminder)
+                else:
+                    refs = await self._send_feed_note(note, observations, urgent=urgent)
+                    if refs == {}:
                         trace["reply_blocked"] = True
-                        log.info("proactive note blocked (turn %s, stale)", turn_ref)
+                        trace["triage"]["delivered"] = False
+                if refs:
+                    trace["chat_refs"] = refs
             if (
                 messages
                 and not resume
@@ -4734,48 +4737,76 @@ class AgentLoop:
             for event in observations
         )
 
-    async def _proactive_reply_allowed(self, reply: str) -> bool:
-        """False when a proactive reply would replay a closed question or a
-        message already sent to this chat.
+    async def _send_feed_note(
+        self, text: str, observations: list[Event], *, urgent: float
+    ) -> dict[str, str] | None:
+        """Suppress replays per private destination, even without a transcript.
 
-        The transcript is the source of truth: an 'out' row that matches the
-        reply is a duplicate sent inside the window; an 'in' row the reply
-        mostly echoes is a closed question restated. With no transcript there
-        is nothing to compare, and the reply is allowed — the interruption
-        budget is the only remaining guard.
+        A repeat can have new wording or new poll ids. Match the words OR the
+        unchanged source payloads, independent of ordering and ingestion time.
+        Never mark an unsuccessful destination or store the words in the cache.
         """
+        words = _feed_words(text)
+        facts = sorted(_poll_digest([e.source, e.kind, e.payload]) for e in observations)
+        async with self._note_lock:
+            destinations = self._bound_destinations()
+            allowed = self._owner_destinations()
+            now = datetime.now(UTC)
+            keys = {
+                name: (_poll_digest([dest, "feed", words]), _poll_digest([dest, "events", facts]))
+                for name, dest in destinations.items()
+                if name in allowed
+            }
+            fresh = {
+                name
+                for name, fingerprints in keys.items()
+                if all(self._recent_notes.get(key, now) <= now for key in fingerprints)
+            }
+            if fresh:
+                fresh -= await self._transcript_replays(text)
+            if not fresh:
+                return {}
+            await require_access()
+            if self._quiet_now() and urgent < self._config.agent.quiet_urgent_salience:
+                accepted = {name for name in fresh if await self.hold_note(text, channel=name)}
+                refs = None
+            else:
+                refs = await self._surfaces.send_to_user(text, only=fresh)
+                accepted = set(refs)
+            for name in accepted:
+                for key in keys[name]:
+                    self._remember_fingerprint(key, timedelta(hours=_PROACTIVE_DUPLICATE_HOURS))
+            return refs or None
+
+    async def _transcript_replays(self, reply: str) -> set[str]:
+        """Also catch recent sends and echoes of closed questions where available."""
         if self._transcript is None:
-            return True
+            return set()
         target = _significant_tokens(reply)
-        if not target:
-            return False
         try:
             rows = await self._transcript.recent(limit=_TRANSCRIPT_MESSAGES)
         except Exception:
             log.warning("could not read the transcript for the replay guard", exc_info=True)
-            return True
+            return set()
         cutoff = datetime.now(UTC) - timedelta(hours=_PROACTIVE_DUPLICATE_HOURS)
-        closed: list[str] = []
+        blocked = set()
         for row in rows:
             text = str(row.get("text", "")).strip()
             if not text:
                 continue
-            direction = row.get("direction")
-            if direction == "out":
+            if row.get("direction") == "out":
                 when = row.get("created_at") or row.get("at")
-                if isinstance(when, datetime) and when < cutoff:
+                if isinstance(when, str):
+                    with contextlib.suppress(ValueError):
+                        when = datetime.fromisoformat(when)
+                if isinstance(when, datetime) and when.tzinfo and when < cutoff:
                     continue
-                if _significant_tokens(text) == target:
-                    return False
-            elif direction == "in":
-                closed.append(text)
-        for question in closed:
-            qtokens = _significant_tokens(question)
-            if not qtokens:
-                continue
-            if len(target & qtokens) / len(target) >= 0.6:
-                return False
-        return True
+                if _feed_words(strip_source_tags(text)) == _feed_words(reply):
+                    blocked.add(row["surface"])
+            elif row.get("direction") == "in" and target:
+                if len(target & _significant_tokens(text)) / len(target) >= 0.6:
+                    blocked.add(row["surface"])
+        return blocked
 
     async def _settle_inbound(
         self,

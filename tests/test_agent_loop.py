@@ -34,6 +34,7 @@ from fakes import (
     FakeTranscript,
     FakeVectorMemory,
     held_texts,
+    triage_turn,
 )
 
 from aether.agent.loop import (
@@ -1944,7 +1945,8 @@ async def test_quiet_hours_hold_a_proactive_send_and_batch_it_later() -> None:
                         arguments={"content": "saw the mail"},
                     )
                 ]
-            )
+            ),
+            triage_turn("send"),
         ]
     )
     kit = _quiet_kit(provider)
@@ -1974,7 +1976,8 @@ async def test_urgent_events_still_interrupt_quiet_hours() -> None:
                         arguments={"content": "prod is down — on it"},
                     )
                 ]
-            )
+            ),
+            triage_turn("send"),
         ]
     )
     kit = _quiet_kit(provider)
@@ -2546,7 +2549,8 @@ async def test_a_held_note_records_no_chat_refs() -> None:
                         arguments={"content": "saw the mail"},
                     )
                 ]
-            )
+            ),
+            triage_turn("send"),
         ]
     )
     kit = _quiet_kit(provider)

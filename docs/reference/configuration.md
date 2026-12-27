@@ -355,6 +355,15 @@ email or a polled feed, and it is always audited. A forgotten item's content
 is gone from Aether's own store; provider history, backups and Postgres WAL
 may still hold old copies until they expire.
 
+Before a background feed update can interrupt you or enter a quiet-hours
+batch, Aether checks whether it needs your attention. This can use one extra
+model call per proposed message. If the check fails, the update stays private.
+For up to six hours, a bounded in-memory cache compares the message and the
+underlying feed data separately for each linked chat. It keeps fingerprints,
+not another chat history, and clears on restart. Where a transcript is
+available, Aether also checks recent messages for repeats. Direct answers,
+requested alerts and due reminders do not use this feed filter.
+
 ### `salience`
 
 | Key | Default | Notes |

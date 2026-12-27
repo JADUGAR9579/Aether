@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from fakes import FakeProvider, FakeTranscript
+from fakes import FakeProvider, FakeTranscript, triage_turn
 from test_agent_loop import LoopKit, _event
 
 from aether.agent.tools import EMPTY_REPLY
@@ -306,7 +306,8 @@ async def test_a_proactive_reply_that_echoes_a_closed_question_is_blocked() -> N
                         arguments={"content": "how many commits are there on it?"},
                     )
                 ]
-            )
+            ),
+            triage_turn("send"),
         ]
     )
     kit = LoopKit(provider, transcript=FakeTranscript(_closed_rows()))
@@ -328,7 +329,8 @@ async def test_a_proactive_reply_that_duplicates_a_recent_send_is_blocked() -> N
                         arguments={"content": "There are 42 commits on that branch."},
                     )
                 ]
-            )
+            ),
+            triage_turn("send"),
         ]
     )
     kit = LoopKit(provider, transcript=FakeTranscript(_closed_rows()))
@@ -399,7 +401,12 @@ async def test_two_pending_questions_are_each_answered_to_their_own_message() ->
 
 async def test_a_proactive_alert_never_quotes_a_user_message() -> None:
     provider = FakeProvider(
-        [Turn(tool_calls=[ToolCall(id="n1", name="notify_user", arguments={"content": "noted"})])]
+        [
+            Turn(
+                tool_calls=[ToolCall(id="n1", name="notify_user", arguments={"content": "noted"})]
+            ),
+            triage_turn("send"),
+        ]
     )
     kit = LoopKit(provider)
     kit.events.events[1] = _event(1)

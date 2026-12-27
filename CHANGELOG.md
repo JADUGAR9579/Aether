@@ -171,6 +171,12 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Fixed
 
+- Background feed messages now get the same relevance check across chats,
+  including explicit sends and questions. Aether removes internal source tags,
+  keeps “no message needed” notes private and suppresses recent repeats per
+  destination, even without saved chat history. Requested alerts and reminders
+  keep their own delivery rules.
+
 - Decision Traces now show WhatsApp requests, tool calls, rulings and replies
   like other chat channels. Turns that read saved WhatsApp history still keep
   recalled messages and the derived reply out of the trace, and turns

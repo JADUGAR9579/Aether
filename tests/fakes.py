@@ -23,6 +23,18 @@ from aether.scope import RecallScope, eligible, scope_key
 from aether.tools.result import ToolOutcome
 
 
+def triage_turn(decision: str) -> Turn:
+    return Turn(
+        tool_calls=[
+            ToolCall(
+                id="t1",
+                name="decide_message",
+                arguments={"decision": decision, "reason": "test"},
+            )
+        ]
+    )
+
+
 class FakeProvider:
     """Scripted provider: returns turns[i] on the i-th complete() call.
 
