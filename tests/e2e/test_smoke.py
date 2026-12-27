@@ -264,6 +264,12 @@ def test_link_whatsapp(page, live_server, token, personal):
     if personal:
         card.get_by_text("Connect", exact=True).click()
         card.get_by_text("Manage saved history").click()
+        owner = card.get_by_text("All accounts · Conversations with Aether · 4 messages")
+        owner.locator("..").get_by_text("Delete history", exact=True).click()
+        card.get_by_text("Erase saved conversations with Aether", exact=False).wait_for()
+        card.get_by_text("Delete permanently", exact=True).click()
+        owner.wait_for(state="detached")
+        card.get_by_text("Friends · 123abc", exact=False).wait_for()
         card.get_by_text("Delete history", exact=True).click()
         card.get_by_text("Delete permanently", exact=True).click()
         card.get_by_text("No saved WhatsApp history.").wait_for()

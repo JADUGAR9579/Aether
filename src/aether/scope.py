@@ -49,6 +49,7 @@ class AccessChanged(Exception):
     """Stop rather than retry an answer under a different binding."""
 
 
+_owner_history = ContextVar("whatsapp_owner_history", default=False)
 _plain_delivery = ContextVar("plain_delivery", default=False)
 _model: ContextVar[bool] = ContextVar("model_context", default=False)
 _scope: ContextVar[RecallScope | None] = ContextVar("recall_scope", default=None)
@@ -74,14 +75,17 @@ def use_scope(
     check: Callable[[], Awaitable[bool]] | None = None,
     *,
     plain_delivery: bool = False,
+    whatsapp_history: bool = False,
 ) -> Iterator[None]:
     active = _model.set(True)
     token = _scope.set(scope)
     guard = _check.set(check)
     plain = _plain_delivery.set(plain_delivery)
+    history = _owner_history.set(whatsapp_history)
     try:
         yield
     finally:
+        _owner_history.reset(history)
         _plain_delivery.reset(plain)
         _check.reset(guard)
         _scope.reset(token)
@@ -105,6 +109,29 @@ def upload_scope():
         yield
     finally:
         _scope.reset(token)
+
+
+def whatsapp_history_key() -> str:
+    """Bind saved dialogue to enrollment, not a renewable socket lease.
+
+    The live guard still checks both rotating counters. Never grant this
+    longer-lived key to ordinary scope users, jobs or unverified chat reads.
+    """
+    scope = current_scope()
+    rev = revision()
+    if (
+        not _owner_history.get()
+        or not scope
+        or scope.surface != "whatsapp"
+        or not scope.link
+        or scope.owner != scope.conversation
+        or not scope.owner
+        or not scope.account
+        or rev is None
+        or _check.get() is None
+    ):
+        return ""
+    return replace(scope, generation=f"owner-chat-v1:{rev}", permission=0).key
 
 
 async def require_access() -> None:

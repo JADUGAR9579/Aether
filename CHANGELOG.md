@@ -8,6 +8,11 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- With memory on, Aether now saves new WhatsApp owner conversations encrypted
+  by default. Your configured models may process questions and matching excerpts.
+  Review **Memory & Context** before upgrading. No migration is required and
+  earlier conversations are not imported.
+
 - Reinstall and restart Aether to update the WhatsApp bridge for direct owner
   uploads. With memory on, files explicitly shared with Aether on WhatsApp,
   including files quoted in requests, now persist in encrypted PostgreSQL
@@ -94,6 +99,11 @@ Notable changes to Aether are grouped by release. This project follows
   No new environment variables are required.
 
 ### Added
+
+- [WhatsApp conversation search](docs/channels/index.md#whatsapp-owner-chat)
+  recalls saved owner exchanges by topic or date on the same link. Search
+  works with or without embeddings. Delete the encrypted archive separately
+  from imported chats in **Manage saved history**.
 
 - File follow-ups in WhatsApp, Telegram and Discord can use saved filenames,
   message references and matching text from the same owner chat after restart,
@@ -206,6 +216,10 @@ Notable changes to Aether are grouped by release. This project follows
   The **Saved priorities** card has been removed.
 
 ### Fixed
+
+- WhatsApp gives topic words more weight than phrases like “any discussion”
+  when selecting earlier exchanges and distinguishes missing context from
+  evidence that a conversation never happened.
 
 - WhatsApp and Telegram keep the selected file across consecutive follow-ups, including
   short questions about the latest rows in a table. File lookup covers matches

@@ -365,7 +365,7 @@ checks its account, linked device, live generation and permission revision.
 | Transcript, recent attachment, focus, query rewrite, state answer and retry history | Same verified owner conversation only. Legacy rows without a binding are not assigned to a chat. |
 | Chat events, files, search chunks, activity details and pending requests | Filter before model use, including direct lookups and the vector-only fallback. Shared summary and enrichment jobs skip private chat input. |
 | Workspace, approved profile and connected owner sources | Existing owner-wide inputs, not a copy of other chats. Anonymous jobs do not inherit an owner message or a chat transcript. |
-| WhatsApp private recall | Native authorized conversation path only. No generic transcript, focus, search index or provider retry history. |
+| WhatsApp private recall | Owner transcript scoped to the enrolled link under shared memory controls. Imported messages remain on the native authorized path. No shared index, focus or provider retry history. |
 | Replies, approval cards, delayed sends and quiet-hour notes | Check the original destination again before sending. Owner-wide notifications can still go to verified owner endpoints. |
 
 The automatic upgrade adds nullable keyed tokens to `chat_messages` and
@@ -431,8 +431,18 @@ space. A long last exchange is excerpted. The current request and explicit
 quote stay separate. Automatic memory retrieval, the optional scoped work
 allocator and the separate WhatsApp path keep their own rules.
 
-WhatsApp keeps up to eight delivered exchanges in the current connection,
-not in the weekly transcript. Each includes the request and reply IDs, bounded
+With unrestricted memory, verified WhatsApp owner turns automatically use
+`chat_messages`. The archive key binds the account, owner, private chat, link
+and memory revision. The live guard still checks the current generation and
+permission. Ordinary delivered text pairs are saved together. Quoted turns,
+file results and imported WhatsApp lookups are excluded. Optional normalized
+question embeddings are sealed in the request, never in the global index.
+Discussion questions and short continuations can retrieve earlier excerpts
+before the first model call. Explicit conversation search uses the same
+filters as Telegram and Discord. The generic recent-message reader excludes
+WhatsApp. Deleting the owner archive covers all links including retired ones.
+
+Independently, WhatsApp keeps up to eight delivered exchanges in the current connection. Each includes the request and reply IDs, bounded
 text, quote attribution and separate labels for available app background and
 successful reads. A direct reply follows the linked exchanges. Otherwise the
 window favors the latest three exchanges and a fourth selected by topic overlap,

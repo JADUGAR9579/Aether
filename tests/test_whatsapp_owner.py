@@ -845,3 +845,193 @@ async def test_table_followups_keep_file_and_verify_visible_room_numbers(chat):
             assert number in prompt
         assert "81051" not in str(kit.traces.created)
     assert "Lab schedule" not in await ask(5, "Check the weather for Madrid")
+
+
+def with_history(wa, kit, db, embedder=None):
+    from aether.agent.tools import register_native_tools
+    from aether.chat import ChatHistory
+    from aether.memory.storage import MemoryAccess
+
+    loop = kit.loop
+    loop.memory_access = MemoryAccess(db, wa.store.cipher)
+    loop._transcript = ChatHistory(db, wa.store.cipher, embedder=embedder)
+    register_native_tools(
+        registry=kit.tools,
+        events=kit.events,
+        entities=AsyncMock(),
+        approvals=kit.approvals,
+        scheduler=kit.scheduler,
+        surfaces=loop._surfaces,
+        capture_box=kit.capture_box,
+        whatsapp=wa,
+        transcript=loop._transcript,
+    )
+    return loop
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_owner_history_across_reconnect_and_followup(chat, db):
+    from aether.chat import ChatHistory
+
+    wa, b, kit, _ = chat
+    loop = with_history(wa, kit, db)
+    prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+    provider = FakeProvider(
+        [Turn(text=t) for t in ["One letter and four digits.", "Yes.", "I found it.", "No match."]]
+    )
+    loop._providers = FakeRegistry(provider)
+
+    async def ask(key, text):
+        await wa.sync.receive(wa.access, incoming(wa, key, prefix + text))
+        await loop._tick()
+        return "\n".join(m.text for m in provider.calls[-1][1])
+
+    await ask("start", "My enrollment number is M7241. What format is that?")
+    assert len(b.sent) == 1
+    rows = await db.fetch("SELECT payload_enc FROM chat_messages")
+    assert len(rows) == 2 and all(b"M7241" not in r[0] for r in rows)
+    assert not await loop._transcript.recent()
+    assert not await db.fetchval("SELECT count(*) FROM memory_chunks")
+    await wa.stop()
+    loop._transcript = ChatHistory(db, wa.store.cipher)
+    await wa.resume_link()
+    assert not wa.sync.dialogue
+    first = await ask("question", "do we had any discussion on enrollment nos?")
+    assert "M7241" in first and "One letter" in first
+    assert "M7241" in await ask("follow", "What was it?")
+    assert "M7241" not in str(kit.traces.created[-2:])
+    (item,) = await wa.sync.history()
+    assert item["owner_history"] and item["count"] == 6
+    assert await wa.sync.delete(item["id"]) == 6
+    assert not await wa.sync.history()
+    assert "M7241" not in await ask("after", "Did we discuss enrollment?")
+
+
+async def test_owner_history_filtered_search_and_lexical_fallback(chat, db):
+    from types import SimpleNamespace
+
+    from aether.llm.types import ToolCall
+
+    wa, _, kit, _ = chat
+    embedder = SimpleNamespace(model="fake", embed=AsyncMock(return_value=[[1.0, 0.0]]))
+    loop = with_history(wa, kit, db, embedder)
+
+    def search(query):
+        return Turn(
+            tool_calls=[
+                ToolCall(query, "memory__search", {"source": "conversation", "query": query})
+            ]
+        )
+
+    provider = FakeProvider(
+        [
+            Turn(text="Cedar"),
+            search("venue"),
+            Turn(text="Cedar."),
+            search("Orion"),
+            Turn(text="Found again."),
+        ]
+    )
+    loop._providers = FakeRegistry(provider)
+
+    async def ask(key, text):
+        await wa.sync.receive(wa.access, incoming(wa, key, text))
+        await loop._tick()
+
+    await ask("start", "Orion location?")
+    await wa.stop()
+    await wa.resume_link()
+    await ask("semantic", "Find venue")
+    assert "Cedar" in repr(provider.calls[2][1])
+    assert "Cedar" not in repr(kit.traces.created[-1])
+    await wa.stop()
+    await wa.resume_link()
+    embedder.embed.side_effect = OSError()
+    await ask("word", "Find the project")
+    assert "Cedar" not in repr(provider.calls[-2][1])
+    assert "Cedar" in repr(provider.calls[-1][1])
+
+
+async def test_owner_history_isolated_and_rechecked(chat, db):
+    from dataclasses import replace
+    from zoneinfo import ZoneInfo
+
+    from aether.chat.search import TranscriptQuery
+    from aether.memory.access import at_revision
+    from aether.scope import AccessChanged, use_scope
+
+    wa, _, kit, _ = chat
+    loop = with_history(wa, kit, db)
+    loop._providers = FakeRegistry(
+        FakeProvider([Turn(text="Room number 213"), Turn(text="Private quote")])
+    )
+    await wa.sync.receive(wa.access, incoming(wa, "one", "Orion venue?"))
+    await loop._tick()
+    await wa.sync.receive(
+        wa.access,
+        incoming(
+            wa,
+            "two",
+            "Explain this",
+            reply_id="note",
+            reply_author=wa.identity.owner,
+            quote={"text": "private text"},
+        ),
+    )
+    await loop._tick()
+    assert await db.fetchval("SELECT count(*) FROM chat_messages") == 2
+    home = loop._surfaces.endpoint(wa)
+
+    async def search():
+        return await loop._transcript.search(
+            TranscriptQuery.parse({"query": "Orion"}, ZoneInfo("UTC")), exclude=set(), semantic={}
+        )
+
+    with at_revision(0):
+        for scope in (
+            replace(home, link=home.link + 1),
+            replace(home, account="other"),
+            replace(home, owner="other", conversation="other"),
+        ):
+            with use_scope(scope, AsyncMock(return_value=True), whatsapp_history=True):
+                assert not await search()
+        with use_scope(home, AsyncMock(return_value=True)):
+            assert not await search()
+        with (
+            use_scope(home, AsyncMock(side_effect=[True, False]), whatsapp_history=True),
+            pytest.raises(AccessChanged),
+        ):
+            await search()
+        with use_scope(home, AsyncMock(return_value=True), whatsapp_history=True):
+            assert "213" in await search()
+            with at_revision(1):
+                assert not await search()
+
+
+async def test_discussion_scaffolding_does_not_displace_named_topic(chat):
+    wa, _, _, _ = chat
+    wa.sync.dialogue.append(Exchange("a", "b", "Orion venue?", "Cedar"))
+    wa.sync.dialogue.append(Exchange("c", "d", "Any discussion about lunch?", "Not yet"))
+    for n in range(4):
+        wa.sync.dialogue.append(Exchange(str(n), str(n + 4), "Next item?", "Next"))
+    question = InboundMessage("whatsapp", "owner", "Any discussion on Orion?", "chat")
+    assert wa.sync.conversation(question)[0].answer == "Cedar"
+
+
+@pytest.mark.parametrize("choice", ["history", "private"])
+async def test_whatsapp_respects_shared_memory_controls(chat, db, choice):
+    from aether.memory.access import LEGACY
+
+    wa, _, kit, _ = chat
+    loop = with_history(wa, kit, db)
+    provider = FakeProvider([Turn(text="Cedar")])
+    loop._providers = FakeRegistry(provider)
+    await wa.sync.receive(wa.access, incoming(wa, "first", "Where is the Orion meeting?"))
+    await loop._tick()
+    assert await db.fetchval("SELECT count(*) FROM chat_messages") == 2
+    async with loop.memory_access.change(LEGACY.model_copy(update={choice: choice == "private"})):
+        pass
+    await wa.sync.receive(wa.access, incoming(wa, "paused", "Did we discuss Orion?"))
+    await loop._tick()
+    assert len(provider.calls) == 1
+    assert await db.fetchval("SELECT count(*) FROM chat_messages") == 2

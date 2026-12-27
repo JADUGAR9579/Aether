@@ -696,7 +696,7 @@ def create_app(
         app.state.workspace = workspace
 
         # --- chat + the agent ------------------------------------------------
-        chat_history = ChatHistory(pool, cipher)
+        chat_history = ChatHistory(pool, cipher, embedder=embedder)
         capture_box = CaptureRequestBox()
         app.state.chat_history = chat_history
         app.state.capture_box = capture_box

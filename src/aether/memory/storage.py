@@ -619,6 +619,22 @@ async def lock_messages(conn):
     await conn.execute("SELECT pg_advisory_xact_lock(834671001)")
 
 
+async def whatsapp_owner_history_count(pool, cipher):
+    return await pool.fetchval(
+        "SELECT count(*) FROM chat_messages WHERE surface_token=$1",
+        cipher.blind_token("source", "whatsapp"),
+    )
+
+
+async def delete_whatsapp_owner_history(conn, cipher):
+    # Include retired scopes and old links, but never erase imported chats.
+    return await conn.fetchval(
+        "WITH removed AS (DELETE FROM chat_messages WHERE surface_token=$1 RETURNING 1)"
+        " SELECT count(*) FROM removed",
+        cipher.blind_token("source", "whatsapp"),
+    )
+
+
 async def history_deleted(conn, tags):
     return await conn.fetchval(
         "SELECT 1 FROM forgotten_events WHERE dedup_mac=ANY($1::bytea[]) LIMIT 1", tags

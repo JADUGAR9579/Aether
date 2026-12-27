@@ -417,6 +417,11 @@ in Apps & Permissions to set both automatically. A missing mode or
 binding leaves the connector disconnected. Never put WhatsApp device keys,
 owner identities or tokens in settings.
 
+[Encrypted WhatsApp conversation search](../channels/index.md#whatsapp-owner-chat)
+uses the shared **Memory & Context** controls. With unrestricted memory, new
+owner text exchanges are saved automatically. A new link or memory access
+revision starts fresh. Pausing memory does not delete the archive.
+
 The same section accepts `pacing` (default `true`), `delay_min_seconds`
 (default `30`) and `delay_max_seconds` (default `300`). Both bounds are whole
 seconds from 0 through 3600. The minimum cannot exceed the maximum. A

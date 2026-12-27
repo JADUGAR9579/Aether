@@ -149,6 +149,21 @@ exchanges and can bring an earlier topic back when you name it. There’s no fix
 phrase or time limit. Reconnecting or changing access clears this window. It
 does not keep file extracts or answers from saved-history lookups.
 
+With memory on, Aether automatically encrypts and saves new, delivered text
+exchanges with you. It does not import old conversations from your phone.
+Try `/a Did we discuss enrollment numbers last week?` Aether can look up
+excerpts after restarting or reconnecting the same link. Quoted material, file lookups and answers based on
+imported WhatsApp history stay outside this archive. Your configured models
+may process questions and matching excerpts. Keyword search works without
+embeddings.
+
+A new link or memory access revision starts fresh. Pausing **Search history**
+in **Memory & Context** stops new saves and searches across channels but does
+not erase the archive. Use **Apps & Permissions → WhatsApp → Manage saved
+history → Conversations with Aether**
+to erase the conversation archive for all WhatsApp accounts. This does not
+delete imported chats, uploads, decision traces or messages on your phone.
+
 For example, reply to a note with `/a what's this?`, then ask `/a how would
 that work in practice?`. Aether can use the note and the explanation together.
 You can still ask it to compare the note with a specific email or calendar

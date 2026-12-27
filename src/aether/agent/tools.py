@@ -42,6 +42,7 @@ from ..scope import (
     scope_key,
     visible_event,
     visible_record,
+    whatsapp_history_key,
 )
 from ..tools.manifest import manifest_for, manifests
 from ..tools.model import MAX_SUMMARY, FieldError, PreparedCall, ToolSpec, digest
@@ -1217,7 +1218,7 @@ def register_native_tools(
         can_search = (
             transcript is not None
             and scope
-            and scope.surface != "whatsapp"
+            and (scope.surface != "whatsapp" or whatsapp_history_key())
             and origin.kind == OriginKind.OWNER_MESSAGE
             and not read
         )
@@ -1230,19 +1231,22 @@ def register_native_tools(
             if result.needs_abstain or not result.block:
                 return ToolOutcome.empty("No additional matching records from this search.")
             return result.block
-        if source == "memory" or not can_search:
+        # Imported contact/group messages use the separate native WhatsApp
+        # path. A generic search on that surface must not open owner dialogue.
+        only_chat = explicit or conversation_intent(query)
+        if source == "memory" or not can_search or (scope.surface == "whatsapp" and not only_chat):
             return await general_search(query, limit)
         search = TranscriptQuery.parse(params, zone(timezone))
         # Respect explicit filters. Never turn a dated miss into an unbounded
         # lookup or return a document as if it were something the owner said.
-        only_chat = explicit or conversation_intent(query)
         if not only_chat:
             general = await general_search(query, limit)
             if isinstance(general, str) and general != "No matching memories.":
                 return general
         semantic = {}
         if (
-            search.terms
+            scope.surface != "whatsapp"
+            and search.terms
             and not search.phrase
             and search.speaker != "out"
             and vectors is not None

@@ -80,7 +80,7 @@ export default function WhatsApp({ onReady }) {
     try {
       if (remove) {
         await whatsapp("/history/" + selected.id, "DELETE");
-        setNotice("Saved messages and attachments deleted.");
+        setNotice(selected.owner_history ? "Saved conversations with Aether deleted." : "Saved messages and attachments deleted.");
         setSelected(null);
       }
       setHistory(await whatsapp("/history"));
@@ -190,9 +190,9 @@ export default function WhatsApp({ onReady }) {
         </button>
         {history?.length === 0 && <p>No saved WhatsApp history.</p>}
         {history?.map(item => <div key={item.id}>
-          <p>Account {item.account} · {plainText(item.chat)} · {item.count} messages</p>
+          <p>{item.owner_history ? "All accounts" : `Account ${item.account}`} · {plainText(item.chat)} · {item.count} messages</p>
           {selected?.id === item.id ? <>
-            <p>Erase saved messages, descriptions and attachments for this chat? This cannot be undone.</p>
+            <p>{item.owner_history ? "Erase saved conversations with Aether for all WhatsApp accounts? This cannot be undone." : "Erase saved messages, descriptions and attachments for this chat? This cannot be undone."}</p>
             <Button disabled={busy} onClick={() => manageHistory(true)}>Delete permanently</Button>
             <Button disabled={busy} onClick={() => setSelected(null)}>Cancel</Button>
           </> : <Button disabled={busy} onClick={() => setSelected(item)}>Delete history</Button>}

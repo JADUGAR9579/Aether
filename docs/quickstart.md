@@ -116,7 +116,9 @@ keeps a few recent exchanges in context and can look up older excerpts from
 that same verified chat when needed. It doesn't send a whole week to the model.
 Results are limited; narrow the date or topic for a busy period. Search works
 without embeddings. Your [memory choices](reference/configuration.md#owner-memory-choices)
-still apply. WhatsApp uses its own separate history.
+still apply. [WhatsApp conversation search](channels/index.md#whatsapp-owner-chat)
+works automatically with memory on. It covers new text exchanges on the same
+link, not earlier self-notes.
 
 ## Manual setup
 

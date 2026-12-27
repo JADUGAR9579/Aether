@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ...chat.search import conversation_terms
 from ...media.store import MediaStoreFull, sniff_media_type
 from ...memory import storage
 from ...memory.enrich import heuristic_floor
@@ -165,7 +166,9 @@ class Sync:
             return turns
         # Reserve the newest exchanges for conversational continuity. A named
         # topic can bring an older exchange back into the limited prompt.
-        terms = set(tokenize(message.text))
+        terms = conversation_terms(message.text) - {"mine"}
+        if not terms:
+            terms = conversation_terms(turns[-1].question)
 
         def overlap(turn):
             return len(terms.intersection(tokenize(f"{turn.question} {turn.quote} {turn.answer}")))
@@ -384,8 +387,20 @@ class Sync:
     def token(self, chat):
         return self.cipher.blind_token("whatsapp.history", chat.model_dump_json()).hex()
 
+    def owner_history_token(self):
+        return self.cipher.blind_token("whatsapp.owner-history", "all").hex()
+
     async def history(self):
         chats = {}
+        count = await storage.whatsapp_owner_history_count(self.pool, self.cipher)
+        if count:
+            key = self.owner_history_token()
+            chats[key] = {
+                "id": key,
+                "owner_history": True,
+                "chat": "Conversations with Aether",
+                "count": count,
+            }
         async for _row, extra in self.rows():
             chat = Conversation.model_validate(extra["conversation"])
             key = self.token(chat)
@@ -401,6 +416,8 @@ class Sync:
         async with self.pool.acquire() as conn, conn.transaction():
             await storage.lock_messages(conn)
             self.invalidate_history()
+            if key == self.owner_history_token():
+                return await storage.delete_whatsapp_owner_history(conn, self.cipher)
             before = 2**63 - 1
             while batch := await storage.whatsapp_rows(conn, before):
                 for row in batch:

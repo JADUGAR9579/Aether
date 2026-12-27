@@ -153,7 +153,13 @@ class PanelHistory:
 
     def __init__(self):
         self.saved = [
-            {"id": "a" * 64, "account": "Ending in 0100", "chat": "Friends · 123abc", "count": 2}
+            {
+                "id": "b" * 64,
+                "owner_history": True,
+                "chat": "Conversations with Aether",
+                "count": 4,
+            },
+            {"id": "a" * 64, "account": "Ending in 0100", "chat": "Friends · 123abc", "count": 2},
         ]
 
     def stop(self, *, outage=False):
@@ -163,8 +169,9 @@ class PanelHistory:
         return self.saved
 
     async def delete(self, key):
-        if self.saved and self.saved[0]["id"] == key:
-            return self.saved.pop()["count"]
+        for index, item in enumerate(self.saved):
+            if item["id"] == key:
+                return self.saved.pop(index)["count"]
         return 0
 
 
