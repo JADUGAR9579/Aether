@@ -4638,6 +4638,13 @@ class AgentLoop:
                     internal_notes = "\n".join(
                         part for part in (internal_notes, compose_notes) if part
                     )
+            if messages and not delivered and not parked:
+                # Some replies bypass memory verification. Keep citations intact
+                # until after verification, but never deliver the raw tags.
+                reply = strip_source_tags(reply)
+                if not reply:
+                    reply = EMPTY_REPLY
+                    reply_was_fallback = True
             check_recall()
             if verification is not None:
                 trace["verification"] = verification

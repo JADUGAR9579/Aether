@@ -203,6 +203,9 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Fixed
 
+- Replies, notifications and panel text now use plain words for internal
+  source references and avoid leaving empty citation brackets behind.
+
 - Forgetting a message with a verified exchange link now removes its linked
   reply from the transcript too, so it cannot repeat the forgotten message.
 

@@ -20,7 +20,7 @@ from test_agent_loop import LoopKit, _msg
 from test_query_pipeline_loop import INVOICE, _config, _pipeline
 
 from aether.agent.composer import compose_answer, deterministic_compose, tool_call_for_testing
-from aether.agent.leaks import LeakGuard, collect_internal_values
+from aether.agent.leaks import LeakGuard, collect_internal_values, strip_source_tags, strip_values
 from aether.memory import verify as verify_module
 from aether.memory.verify import Finding, find_findings, unsupported
 from aether.message_catalog import catalog
@@ -173,3 +173,14 @@ async def test_the_composer_is_offered_only_structured_output() -> None:
     assert composed is not None and composed.reply == "clean answer"
     specs = provider.calls[0][2]
     assert [spec.name for spec in specs] == ["compose_answer"]
+
+
+def test_source_references_keep_their_role_in_a_sentence():
+    values = collect_internal_values(findings=[], event_ids=[1, 2])
+    text = "[E1] says see [E2, P3]. Due Friday [E1, E2]. See E2, not E20."
+    assert strip_values(text, values) == (
+        "The source says see the sources. Due Friday. See the source, not E20."
+    )
+    assert strip_source_tags("Due today []. See [invoice]. Leave x = [] and function().") == (
+        "Due today. See [invoice]. Leave x = [] and function()."
+    )

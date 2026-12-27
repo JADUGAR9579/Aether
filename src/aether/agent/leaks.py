@@ -86,12 +86,32 @@ def collect_internal_values(
     return values
 
 
+# Treat grouped references as a unit before removing individual values.
+# Otherwise [E1, E2] becomes [,] and a sentence can lose its subject.
+_SOURCE_TAG = re.compile(r"\[[ \t]*[EP]\d+(?:[ \t]*[,;][ \t]*[EP]\d+)*[ \t]*(?:\|[^\]\n]*)?\]")
+_REFERENCE_INTRO = re.compile(r"\b(?:see|from|in|according to|based on|per|check|using)\s+$", re.I)
+
+
+def _source_words(match: re.Match[str]) -> str:
+    before = match.string[: match.start()]
+    after = match.string[match.end() :].lstrip(" \t")
+    plural = re.search(r"[,;]", match[0].partition("|")[0])
+    noun = "sources" if plural else "source"
+    if _REFERENCE_INTRO.search(before):
+        return "the " + noun
+    if after and after[0].isalpha() and (not before.strip() or before.rstrip()[-1] in ".!?"):
+        return "The " + noun
+    return match[0]
+
+
 def strip_values(text: str, values: Iterable[str]) -> str:
     """Remove exact internal values from a fallback reply, longest first."""
     if not text:
         return ""
-    cleaned = text
-    ordered = sorted({v for v in values if v}, key=len, reverse=True)
+    cleaned = _SOURCE_TAG.sub(_source_words, text)
+    internal = {v for v in values if v}
+    internal.update(_SOURCE_TAG.findall(cleaned))
+    ordered = sorted(internal, key=len, reverse=True)
     # Only discard a parenthetical when its entire content was citations.
     # Don't erase ordinary empty parentheses or alter surrounding prose.
     tags = {v for v in ordered if v.startswith("[") and v.endswith("]")}
@@ -108,7 +128,14 @@ def strip_values(text: str, values: Iterable[str]) -> str:
             parts[i] = (f"({body.strip()})" if body.strip(" ,;\t") else "") + tail
         cleaned = "".join(parts)
     for value in ordered:
-        cleaned = cleaned.replace(value, "")
+        if value not in cleaned:
+            continue
+        if re.fullmatch(r"[EP]\d+", value):
+            cleaned = re.sub(rf"\b{value}\b", "the source", cleaned)
+        elif re.fullmatch(r"finding[-_ ]?\d+", value):
+            cleaned = re.sub(rf"\[{value}\]|\b{value}\b", "the finding", cleaned)
+        else:
+            cleaned = cleaned.replace(f"[{value}]", "").replace(value, "")
     if cleaned != text:
         cleaned = "\n".join(line.rstrip() for line in cleaned.split("\n"))
     cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
@@ -116,14 +143,10 @@ def strip_values(text: str, values: Iterable[str]) -> str:
     return cleaned.strip()
 
 
-# A feed note can cite a memory search result outside the initial pack.
-# Match only the reserved citation forms, not arbitrary square brackets.
-_SOURCE_TAG = re.compile(r"\[(?:[EP]\d+)(?:\s*[,;]\s*[EP]\d+)*(?:\s*\|[^\]\n]*)?\]")
-
-
 def strip_source_tags(text: str) -> str:
-    tags = _SOURCE_TAG.findall(text)
-    if not tags:
+    # Empty citation slots left in prose, not list literals or checkboxes.
+    text = re.sub(r"(?<=\w)[ \t]+\[[ \t,;]*\](?=[.,;!?]|$)", "", text, flags=re.M)
+    if not _SOURCE_TAG.search(text):
         return text
-    cleaned = strip_values(text, tags)
+    cleaned = strip_values(text, ())
     return cleaned if any(c.isalnum() for c in cleaned) else ""
