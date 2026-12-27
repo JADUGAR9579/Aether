@@ -388,7 +388,14 @@ Conversation retrieval checks up to 16 recent visible uploads in the resident
 event index, rebuilt from PostgreSQL at startup. The current message or selected
 reply takes precedence over filename, prior exchange and content matches. At most
 two excerpts of 3,200 characters each accompany a follow-up, as untrusted data.
-Raw files and file-derived answers are not inserted in WhatsApp exchange memory.
+WhatsApp exchanges keep the source message references, not raw files or
+file-derived answers. Telegram keeps the references alongside the delivered
+reply in its encrypted transcript. They are only read in the same chat and
+older replies without them remain usable. Follow-ups recheck file access,
+then use the latest
+matching row selection when the requested column changes. Overlapping excerpts
+favor distinct matches across the document. The answer verifier can use file
+text present in the current model input, not the filename or earlier caption.
 
 #### Conversation-aware search
 

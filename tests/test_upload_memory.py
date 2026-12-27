@@ -54,3 +54,42 @@ async def test_stored_upload_gate_after_restart(db, channel):
     with use_scope(scope):
         assert not await upload_context(events, replace(question, reply_to_id="new"))
         assert "Thursday" in await upload_context(events, question)
+
+
+async def test_telegram_file_followups_survive_a_fresh_agent_each_turn(db):
+    from fakes import FakeProvider
+    from test_agent_loop import _msg
+    from test_memory_access import _chat
+    from test_query_pipeline_loop import _pipeline
+
+    from aether.llm.types import Turn
+
+    world = await _world(db)
+    doc = Attachment(
+        "doc",
+        "workshops.txt",
+        "text/plain",
+        b"Name | Room No.\nJamie 81051\n" + b"Session\n" * 700 + b"Taylor 82052\nCasey 83053",
+    )
+
+    async def ask(key, question, answer, attachments=()):
+        provider = FakeProvider([Turn(text=answer)])
+        kit = _chat(world, db, provider)
+        loop = kit.loop
+        loop._query_pipeline = _pipeline()
+        loop._events = world.events
+        loop._attachments = AttachmentProcessor(loop._providers, world.events)
+        await loop.handle_inbound(replace(_msg(question), message_id=key, attachments=attachments))
+        await loop._tick()
+        assert len(provider.calls) == 1 and kit.connector.sent[-1] == answer
+        assert not any("file_refs" in row for row in await loop._transcript.recent())
+        return provider.calls[0][1][-1].text
+
+    await ask("10", "Which room for Jamie?", "Room 81051.", (doc,))
+    await ask("20", "and for taylor and casey?", "Taylor 82052 and Casey 83053.")
+    for key, question in [("30", "numbers?"), ("40", "their room nos?")]:
+        prompt = await ask(key, question, "Taylor 82052 and Casey 83053.")
+        assert "Taylor 82052" in prompt and "Casey 83053" in prompt
+        assert "latest row selection" in prompt
+        assert "Jamie 81051" not in prompt
+    assert "workshops.txt" not in await ask("50", "What is the weather in Madrid?", "New topic.")

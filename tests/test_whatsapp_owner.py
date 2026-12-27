@@ -795,3 +795,53 @@ async def test_direct_whatsapp_upload_never_runs_caption(chat, db):
     await s.receive(wa.access, incoming(wa, "next", prefix + "What is this?"))
     await kit.loop._tick()
     assert b.data.decode() in provider.calls[0][1][-1].text
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_table_followups_keep_file_and_verify_visible_room_numbers(chat):
+    from test_query_pipeline_loop import _pipeline
+
+    wa, b, kit, _ = chat
+    loop = kit.loop
+    loop._events = wa.sync.events
+    loop._query_pipeline = _pipeline()
+    answers = [
+        "Jamie is in room 81051.",
+        "Here are the four sessions.",
+        "Taylor 82052, Casey 83053, Robin 84054, Jordan 85055.",
+        "Room numbers: 82052, 83053, 84054, 85055.",
+        "New subject.",
+    ]
+    provider = FakeProvider([Turn(text=answer) for answer in answers])
+    loop._providers = FakeRegistry(provider)
+    loop._attachments = AttachmentProcessor(loop._providers, wa.sync.events, media=wa.sync.media)
+    b.data = (
+        "Lab schedule: Name | Room No.\nJamie | 81051\n"
+        + "".join(
+            "Regular lab session\n" * 130 + line + "\n"
+            for line in ("Taylor | 82052", "Casey | 83053", "Robin | 84054", "Jordan | 85055")
+        )
+    ).encode()
+    prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+
+    async def ask(i, text, **kw):
+        await wa.sync.receive(wa.access, incoming(wa, str(i), prefix + text, **kw))
+        await loop._tick()
+        assert len(provider.calls) == i and b.sent[-1].text == answers[i - 1]
+        return provider.calls[-1][1][-1].text
+
+    await ask(
+        1,
+        "Jamie's room number?",
+        reply_id="schedule",
+        reply_author=wa.identity.owner,
+        quote={"file": file(b.data)},
+    )
+    for i, text in enumerate(
+        ["and for taylor, casey, robin and jordan?", "numbers?", "where are their room nos?"], 2
+    ):
+        prompt = await ask(i, text)
+        for number in ("82052", "83053", "84054", "85055"):
+            assert number in prompt
+        assert "81051" not in str(kit.traces.created)
+    assert "Lab schedule" not in await ask(5, "Check the weather for Madrid")

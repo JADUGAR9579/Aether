@@ -84,7 +84,9 @@ in the **same owner chat** after a restart without a one-hour timer. Re-linking
 a new WhatsApp device or changing the enrolled account can end access.
 
 For example, ask about your slot in a schedule, then ask “And for Alexandra?”
-Aether looks for matching excerpts in recent files. Reply to the file or name
+On WhatsApp or Telegram, a further question like “Room numbers?” can use the same schedule
+and the most recent names without having to quote the file again. Aether checks
+numbers against the text it received. Reply to the file or name
 it with its extension if several schedules match. This works without semantic
 memory. The search preview is limited to 20,000 characters; scans and unsupported
 formats may have no readable text. A full store can leave only text, and old
