@@ -176,3 +176,25 @@ func TestOwnerQuoteScopeAndFiles(t *testing.T) {
 		t.Fatal("lost reference to unavailable message")
 	}
 }
+
+func TestSelfUploadRequiresExplicitLiveCaption(t *testing.T) {
+	b := sampleStream().filter
+	phone, _ := types.ParseJID(b.account)
+	image := &waE2E.ImageMessage{DirectPath: new("/file"), FileLength: new(uint64(12)), MediaKey: make([]byte, 32), FileSHA256: bytes.Repeat([]byte{1}, 32), FileEncSHA256: make([]byte, 32)}
+	e := (&events.Message{Info: types.MessageInfo{ID: "upload", Timestamp: time.Now(), MessageSource: types.MessageSource{IsFromMe: true, Chat: phone, Sender: phone}}, RawMessage: &waE2E.Message{ImageMessage: image}}).UnwrapRaw()
+	if b.normalize(e, "live") != nil {
+		t.Fatal("ordinary self upload")
+	}
+	image.Caption = new("/a")
+	if b.normalize(e, "history") != nil {
+		t.Fatal("offline upload")
+	}
+	msg := b.normalize(e, "live")
+	if msg == nil || len(msg["attachments"].([]any)) != 1 || msg["flags"].([]string)[0] != "caption" {
+		t.Fatal("missing explicit upload")
+	}
+	image.ViewOnce = new(true)
+	if msg = b.normalize(e, "live"); msg != nil && len(msg["attachments"].([]any)) != 0 {
+		t.Fatal("view once file")
+	}
+}

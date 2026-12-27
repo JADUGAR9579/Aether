@@ -32,7 +32,7 @@ from ..media.voice import GroqTranscriber
 from ..memory.entities import Sender
 from ..memory.events import EventStore, IngestResult
 from ..memory.vectors import VectorMemory
-from ..scope import require_access
+from ..scope import current_scope, require_access, upload_scope
 from .base import Attachment, InboundMessage
 
 log = logging.getLogger("aether.connectors.attachments")
@@ -255,18 +255,17 @@ class AttachmentProcessor:
             return await self._video(attachment, message)
         return await self._doc(attachment, message)
 
-    async def read_quote(self, attachment: Attachment, surface: str, *, retained_only: bool) -> str:
-        """Read the referenced bytes for this turn, not as a new memory event."""
+    async def read_quote(
+        self, attachment: Attachment, message: InboundMessage, *, retained_only: bool
+    ) -> str:
+        """Reopen existing uploads. WhatsApp shares an owner file on first quote."""
+        surface = message.surface
         await require_access()
         data, name = attachment.data, attachment.filename
         if not data or len(data) > MAX_ATTACHMENT_BYTES:
             return ""
         if surface == "whatsapp":
-            # Keep private bytes out of the shared store and use the same confined
-            # readers as WhatsApp history. Never trust a sender-supplied MIME.
-            text = await self.describe_scoped(
-                data, attachment.media_type, name, False, lambda: None
-            )
+            text, _ = await self.whatsapp_upload(message, attachment, quoted=True)
             kept = None
         else:
             if retained_only:
@@ -290,6 +289,75 @@ class AttachmentProcessor:
             return ""
         ref = f" (media id {kept.media_id})" if kept else ""
         return f"{name}{ref}:\n{text[:DOC_TEXT_CAP]}"
+
+    async def whatsapp_upload(self, message, attachment, *, quoted=False):
+        """Keep an explicitly shared owner file separate from synced chat history."""
+        scope = current_scope()
+        if not (
+            scope
+            and scope.surface == "whatsapp"
+            and message.whatsapp
+            and scope.link
+            and scope == message.scope
+            and 0 < len(attachment.data) <= MAX_ATTACHMENT_BYTES
+        ):
+            return "", False
+        await require_access()
+        # The bridge verifies the digest and sniffs the type. Confine PDF
+        # parsing just as for history; a failed extraction still leaves bytes.
+        with upload_scope():
+            source = "whatsapp_upload"
+            kept = await self._keep(attachment, source)
+            try:
+                text = await self.describe_scoped(
+                    attachment.data, attachment.media_type, attachment.filename, False, lambda: None
+                )
+            except Exception:
+                log.warning("Could not extract text from a WhatsApp upload.")
+                text = ""
+            await require_access()
+            ref = message.reply_to_id if quoted else message.message_id
+            payload = {
+                "filename": attachment.filename,
+                "media_type": attachment.media_type,
+                "source_message": ref,
+                "request_message": message.message_id,
+                "size": len(attachment.data),
+                "chat_ref": message.chat_ref,
+                "caption": message.text[:1200],
+                "text": text[:DOC_TEXT_CAP],
+            }
+            if kept:
+                payload["media_id"] = kept.media_id
+            if not text:
+                payload["extract_note"] = "No readable text could be extracted."
+            result = await self._events.ingest(
+                source=source,
+                kind="shared_" + attachment.kind,
+                payload=payload,
+                owner_chat=True,
+                dedup_key=f"owner-upload:{ref}",
+                meta={"memory_revision": message.memory_revision, "untrusted": True},
+            )
+            if not result.stored and result.reason != "duplicate":
+                return "", False
+            if (
+                result.stored
+                and result.event_id
+                and self._indexer
+                and text
+                and attachment.kind == "doc"
+            ):
+                try:
+                    await self._indexer.index_doc(
+                        result.event_id,
+                        source=source,
+                        filename=attachment.filename,
+                        parts=[("", text)],
+                    )
+                except Exception:
+                    log.warning("WhatsApp file saved without semantic indexing.")
+            return text, bool(kept and (result.stored or result.reason == "duplicate"))
 
     async def describe_scoped(self, data, mime, name, imported, check):
         """Perception only. The caller saves the result on its scoped parent."""
@@ -355,6 +423,15 @@ class AttachmentProcessor:
         """The resolved senses for the system prompt — see senses_text."""
         return senses_text(self._providers, self._voice is not None, self._frames is not None)
 
+    @staticmethod
+    def _upload_meta(message, attachment):
+        return {
+            "source_message": message.message_id,
+            "size": len(attachment.data),
+            "memory_revision": message.memory_revision,
+            "untrusted": True,
+        }
+
     async def _keep(self, attachment: Attachment, surface: str) -> MediaRef | None:
         """Store the bytes before the ingest, so the event can point at
         them. A full store degrades to an event without a media_id —
@@ -397,6 +474,7 @@ class AttachmentProcessor:
                 ingested = await self._events.ingest(
                     source=message.surface,
                     kind="shared_image",
+                    meta=self._upload_meta(message, attachment),
                     payload=payload,
                     sender=Sender(platform=message.surface, handle=message.handle),
                 )
@@ -438,6 +516,7 @@ class AttachmentProcessor:
         ingested = await self._events.ingest(
             source=message.surface,
             kind="shared_image",
+            meta=self._upload_meta(message, attachment),
             payload=payload,
             sender=Sender(platform=message.surface, handle=message.handle),
         )
@@ -524,6 +603,7 @@ class AttachmentProcessor:
         ingested = await self._events.ingest(
             source=message.surface,
             kind="shared_audio",
+            meta=self._upload_meta(message, attachment),
             payload=payload,
             sender=Sender(platform=message.surface, handle=message.handle),
         )
@@ -647,6 +727,7 @@ class AttachmentProcessor:
         ingested = await self._events.ingest(
             source=message.surface,
             kind="shared_video",
+            meta=self._upload_meta(message, attachment),
             payload=payload,
             sender=Sender(platform=message.surface, handle=message.handle),
         )
@@ -673,6 +754,7 @@ class AttachmentProcessor:
         ingested = await self._events.ingest(
             source=message.surface,
             kind="shared_doc",
+            meta=self._upload_meta(message, attachment),
             payload=payload,
             sender=Sender(platform=message.surface, handle=message.handle),
         )

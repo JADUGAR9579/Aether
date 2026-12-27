@@ -701,3 +701,97 @@ async def test_whatsapp_followup_retrieves_linked_app_evidence(chat):
     assert "Bring the working prototype" in context and "Lamp refund" not in context
     assert "private conversation" not in context and "another account" not in context
     assert context.endswith(FOLLOWUP)
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_encrypted_owner_document_followup_after_restart(chat, db):
+    from dataclasses import replace
+
+    from aether.memory.indexes import MemoryIndex
+    from aether.scope import upload_scope, use_scope
+
+    wa, b, kit, _ = chat
+    s = wa.sync
+    loop = kit.loop
+    loop._events = s.events
+    provider = FakeProvider(
+        [
+            Turn(text="Your slot is Monday"),
+            Turn(text="Ari has a Tuesday slot"),
+            Turn(text="Other topic"),
+        ]
+    )
+    loop._providers = FakeRegistry(provider)
+    loop._attachments = AttachmentProcessor(loop._providers, s.events, media=s.media)
+    prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+    b.data = (
+        b"Lab schedule\nJamie: Monday\n"
+        + b"Other sessions\n" * 350
+        + b"Alexandra: Tuesday afternoon"
+    )
+    await s.receive(
+        wa.access,
+        incoming(
+            wa,
+            "first",
+            prefix + "Which lab slot is mine?",
+            reply_id="doc",
+            reply_author=wa.identity.owner,
+            quote={"file": file(b.data)},
+        ),
+    )
+    await loop._tick()
+    assert await db.fetchval("SELECT count(*) FROM media_blobs") == 1
+    assert await db.fetchval("SELECT count(*) FROM events") == 1
+    assert b"Alexandra" not in await db.fetchval("SELECT payload_enc FROM events")
+    assert b"Alexandra" not in await db.fetchval("SELECT bytes_enc FROM media_blobs")
+    await wa.stop()
+    s.events._index = MemoryIndex()
+    await s.events._index.rebuild(db, wa.store.cipher)
+    await wa.resume_link()
+    await s.receive(wa.access, incoming(wa, "next", prefix + "And for Alexandra?"))
+    await loop._tick()
+    assert "Alexandra: Tuesday afternoon" in provider.calls[1][1][-1].text
+    assert "Which lab slot is mine?" in provider.calls[1][1][-1].text
+    assert "Alexandra: Tuesday afternoon" not in str(kit.traces.created)
+    await s.receive(wa.access, incoming(wa, "other", prefix + "Look up the weather in Madrid"))
+    await loop._tick()
+    assert "Tuesday afternoon" not in str(provider.calls[2][1])
+    scope = loop._surfaces.endpoint(wa)
+    with use_scope(scope), upload_scope():
+        rows = await s.events.recent_uploads()
+        assert len(rows) == 1
+        assert (await s.media.get(rows[0].payload["media_id"])).data == b.data
+    for changed in (
+        replace(scope, account="other"),
+        replace(scope, link=scope.link + 1),
+        replace(scope, owner="other"),
+    ):
+        with use_scope(changed), upload_scope():
+            assert not await s.events.recent_uploads()
+            assert await s.media.get(rows[0].payload["media_id"]) is None
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_direct_whatsapp_upload_never_runs_caption(chat, db):
+    wa, b, kit, writes = chat
+    s = wa.sync
+    kit.loop._events = s.events
+    provider = FakeProvider([])
+    kit.loop._providers = FakeRegistry(provider)
+    kit.loop._attachments = AttachmentProcessor(kit.loop._providers, s.events, media=s.media)
+    prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+    for i in range(2):
+        await s.receive(
+            wa.access,
+            incoming(wa, str(i), prefix + "approve", flags=["caption"], attachments=[file(b.data)]),
+        )
+        await kit.loop._tick()
+    assert not provider.calls and not writes
+    assert len(b.sent) == 2 and all("File saved" in m.text for m in b.sent)
+    assert await db.fetchval("SELECT count(*) FROM media_blobs") == 1
+    assert await db.fetchval("SELECT count(*) FROM whatsapp_messages") == 0
+    provider.turns.append(Turn(text="It's a text file."))
+    await s.receive(wa.access, incoming(wa, "next", prefix + "What is this?"))
+    await kit.loop._tick()
+    assert b.data.decode() in provider.calls[0][1][-1].text

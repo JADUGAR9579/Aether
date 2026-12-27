@@ -81,6 +81,32 @@ class OwnerChat(MessagingConnector):
             identity.chat,
         ):
             return
+        if msg.attachments:
+            # Captions never run through command or approval dispatch.
+            try:
+                attachment = await self.sync.owner_file(msg)
+            except Exception:
+                attachment = None
+            if identity != self.identity:
+                return
+            if not attachment:
+                await self._send(
+                    identity, "I couldn't download the file. Please resend it.", msg.message_id
+                )
+                return
+            ref = self._owner_ref(identity)
+            await self._emit_inbound(
+                InboundMessage(
+                    self.name,
+                    "owner",
+                    "",
+                    ref,
+                    message_id=msg.message_id,
+                    whatsapp=identity,
+                    attachments=(attachment,),
+                )
+            )
+            return
         previous = None
         reply_sender = "unknown"
         if msg.reply_id:
@@ -138,12 +164,7 @@ class OwnerChat(MessagingConnector):
                     unavailable = "file"
             if not unavailable and not quoted.strip() and not reply_file:
                 unavailable = "message"
-        ref = self.store.cipher.blind_token(
-            "whatsapp.owner",
-            message_identity(
-                identity.account, identity.chat, identity.owner, str(identity.link_id)
-            ),
-        ).hex()
+        ref = self._owner_ref(identity)
         await self._emit_inbound(
             InboundMessage(
                 self.name,
@@ -159,6 +180,14 @@ class OwnerChat(MessagingConnector):
                 unavailable=unavailable,
             )
         )
+
+    def _owner_ref(self, identity):
+        return self.store.cipher.blind_token(
+            "whatsapp.owner",
+            message_identity(
+                identity.account, identity.chat, identity.owner, str(identity.link_id)
+            ),
+        ).hex()
 
     async def send_to_user(self, text, *, attachment=None, reply_to=None):
         return await self._send(self.identity, text, reply_to, attachment)

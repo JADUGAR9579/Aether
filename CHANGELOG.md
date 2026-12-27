@@ -8,6 +8,11 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Reinstall and restart Aether to update the WhatsApp bridge for direct owner
+  uploads. With memory on, files explicitly shared with Aether on WhatsApp,
+  including files quoted in requests, now persist in encrypted PostgreSQL
+  storage, not just for a single turn. No schema migration is required.
+
 - Startup indexes existing chat times and exchange links. No setup, transcript
   rewrite or new service is needed. Check `memory.default_timezone` for local
   week boundaries. With history enabled, older eligible messages and linked
@@ -89,6 +94,11 @@ Notable changes to Aether are grouped by release. This project follows
   No new environment variables are required.
 
 ### Added
+
+- File follow-ups in WhatsApp, Telegram and Discord can use saved filenames,
+  message references and matching text from the same owner chat after restart,
+  even with embeddings off. In personal WhatsApp use `/a` as a file caption or
+  reply to the file with `/a` and a question. Existing storage limits apply.
 
 - [Conversation search](docs/quickstart.md#finding-a-past-conversation) finds
   past messages and replies by topic, date or time in your private Telegram or

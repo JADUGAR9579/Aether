@@ -51,6 +51,7 @@ from .facts import OWNER_LABELS, Facts
 from .indexes import IndexedEvent, MemoryIndex, decode_event_row, decode_extra
 from .mail import MAIL_KIND, MAIL_SOURCE, parse_addresses, sent_body
 from .storage import guard_write
+from .uploads import UPLOAD_KINDS
 
 if TYPE_CHECKING:
     from .vectors import VectorMemory
@@ -1004,6 +1005,16 @@ class EventStore:
         if self.whatsapp is None and self._index is not None and self._index.max_id:
             return self._index.max_id
         return await self._pool.fetchval("SELECT COALESCE(MAX(id), 0) FROM events")
+
+    async def recent_uploads(self):
+        """Only owner files in the current file scope, newest first."""
+        if not scope_key():
+            return []
+        if self._index is not None:
+            return self._index.recent_uploads(UPLOAD_KINDS)
+        return [
+            e for e in await self.recent(limit=200) if e.kind in UPLOAD_KINDS and visible_event(e)
+        ][:16]
 
     async def recent(self, limit: int = 50, offset: int = 0) -> list[Event]:
         """Newest events, memorable or not — the web feed's source."""

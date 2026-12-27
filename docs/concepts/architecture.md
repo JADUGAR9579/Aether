@@ -375,6 +375,21 @@ binding start with fresh conversation context. Do not downgrade to an older
 reader that ignores these boundaries. Isolation does not erase stored records,
 undo completed actions or retract data already sent to a provider.
 
+#### Owner uploads
+
+A confirmed owner upload uses the encrypted media store and a scoped file event.
+WhatsApp uploads are separate from mirrored messages: file access follows the
+owner, account, chat and enrolled link, not the rotating socket generation or
+permission counter. The current live guard still verifies access. Memory revision
+changes prevent reuse of older context. Telegram and Discord keep their existing
+account-bound scopes. The same bytes in the same file scope reuse the blob.
+
+Conversation retrieval checks up to 16 recent visible uploads in the resident
+event index, rebuilt from PostgreSQL at startup. The current message or selected
+reply takes precedence over filename, prior exchange and content matches. At most
+two excerpts of 3,200 characters each accompany a follow-up, as untrusted data.
+Raw files and file-derived answers are not inserted in WhatsApp exchange memory.
+
 #### Conversation-aware search
 
 On WhatsApp, Telegram and Discord, the current request controls the operation.

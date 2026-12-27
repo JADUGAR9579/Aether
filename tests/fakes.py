@@ -627,6 +627,9 @@ class FakeEventStore:
     async def max_id(self) -> int:
         return max(self.events, default=0)
 
+    async def recent_uploads(self):
+        return [event for event in self.events.values() if event.kind.startswith("shared_")]
+
     async def recent(self, limit: int = 50, offset: int = 0) -> list[Event]:
         rows = [self.events[i] for i in sorted(self.events, reverse=True)]
         return rows[offset : offset + limit]

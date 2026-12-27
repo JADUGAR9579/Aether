@@ -124,6 +124,9 @@ class Sync:
         return None
 
     def remember(self, message, reply_id, answer, *, background, checked):
+        if self._dialogue_revision != message.memory_revision:
+            self.dialogue.clear()
+            self._dialogue_revision = message.memory_revision
         self.dialogue.append(
             Exchange(
                 message.message_id,
@@ -608,9 +611,16 @@ class Sync:
                 self.owner
                 and live
                 and not edited
-                and not flags & {"forwarded", "decision", "caption"}
-                and msg.body
-                and not msg.attachments
+                and not flags & {"forwarded", "decision"}
+                and (
+                    (msg.body and not msg.attachments and "caption" not in flags)
+                    or (
+                        msg.attachments
+                        and flags == {"caption"}
+                        and not msg.reply_id
+                        and (not personal or re.match(r"^/a(?:\s|$)", msg.body))
+                    )
+                )
             ):
                 await self.owner(msg)
             return IngestResult(False, "private")
@@ -798,14 +808,14 @@ class Sync:
                 self.link.failed.set()
 
     async def owner_file(self, msg):
-        """Read a live owner's quote without importing it into WhatsApp history."""
+        """Fetch one verified owner upload or quoted file, separate from chat history."""
         access = self.link.access
         chat = conversation(msg)
         async with self.transfer:
             self.check(access)
             if not await self.authorized():
                 raise StaleSession
-            item = msg.quote.file
+            item = msg.attachments[0] if msg.attachments else msg.quote.file
             data = await self._fetch_bytes(access, chat, item.model_dump())
             if not data:
                 return None

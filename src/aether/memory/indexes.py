@@ -184,6 +184,16 @@ class MemoryIndex:
     def recent(self, limit: int = 50) -> list[IndexedEvent]:
         return [self._events[event_id] for _, event_id in reversed(self._order[-limit:])]
 
+    def recent_uploads(self, kinds, limit=16):
+        out = []
+        for _, event_id in reversed(self._order):
+            event = self._events[event_id]
+            if event.kind in kinds and visible_event(event):
+                out.append(event)
+                if len(out) == limit:
+                    break
+        return out
+
     def recent_memorable(self, limit: int = 50) -> list[IndexedEvent]:
         out: list[IndexedEvent] = []
         for _, event_id in reversed(self._order):

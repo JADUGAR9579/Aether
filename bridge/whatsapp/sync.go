@@ -161,8 +161,8 @@ func (s *stream) enqueue(m *events.Message, origin string) bool {
 			switch {
 			case origin != "live":
 				s.notice = "delayed"
-			case file != nil:
-				s.notice = "caption"
+			case file != nil && msg != nil && len(msg["attachments"].([]any)) == 1 && len(msg["flags"].([]string)) == 1:
+				s.notice = ""
 			case msg == nil || msg["chat_type"] != "self":
 				s.notice = "unverified"
 			case len(msg["flags"].([]string)) != 0:
@@ -343,7 +343,7 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 			return nil
 		}
 	}
-	if kind == "self" && file != nil {
+	if kind == "self" && file != nil && (origin != "live" || !selfCommand(text) || len(flags) != 0 || ctx.GetStanzaID() != "") {
 		return nil
 	}
 	files := []any{}

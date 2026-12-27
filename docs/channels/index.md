@@ -68,6 +68,29 @@ to resend it or paste the relevant text. On personal WhatsApp, you can also
 paste the text after `/a`. Private and view-once content is not recovered
 from other chats. File limits and memory permissions still apply.
 
+## Saving files for follow-up questions
+
+With memory enabled, send a file in your private Telegram or Discord chat, or
+to your dedicated WhatsApp account. In **Message yourself**, add `/a` as the
+file caption, or reply to the file with `/a` and your question. Ordinary files
+in **Message yourself** aren't imported. A direct WhatsApp upload saves the
+file; its caption doesn't run a command or grant approval. Ask your question
+in a separate message. Forwarded commands and disappearing media are excluded.
+
+Aether stores the original bytes in encrypted PostgreSQL storage under the
+existing media quota. The separate file record includes the filename, message
+reference, date and available text or description. Aether can use that record
+in the **same owner chat** after a restart without a one-hour timer. Re-linking
+a new WhatsApp device or changing the enrolled account can end access.
+
+For example, ask about your slot in a schedule, then ask “And for Alexandra?”
+Aether looks for matching excerpts in recent files. Reply to the file or name
+it with its extension if several schedules match. This works without semantic
+memory. The search preview is limited to 20,000 characters; scans and unsupported
+formats may have no readable text. A full store can leave only text, and old
+bytes may be evicted. Use **Forget** on the file event to remove its searchable
+record. This is separate from WhatsApp history and media quota cleanup.
+
 ## WhatsApp owner chat
 
 In **Apps & Permissions**, select **Connect** on the WhatsApp card beside
