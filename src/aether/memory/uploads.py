@@ -221,12 +221,13 @@ def select_excerpts(rows, message, *, prior_refs=(), previous=(), missing=False,
             len(name) > 2
             and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", message.text, re.I)
         )
-        hits = topic.matches(searchable(row))
+        body = searchable(row)
+        if not (direct or active or named) and not topic.relevance(body, kind=row.kind):
+            continue
+        hits = topic.matches(body)
         kind = file_kind(row)
         # A file type plus a subject is a stronger clue than an isolated noun.
-        typed = kind in terms and bool(
-            (terms - {kind, "any"}).intersection(tokenize(searchable(row)))
-        )
+        typed = row.kind in topic.media and bool(topic.subject.intersection(tokenize(body)))
         # One ordinary word cannot revive an unrelated document. A distinct
         # name in a short question can still identify a row after restart.
         if not (

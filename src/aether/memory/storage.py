@@ -709,6 +709,19 @@ class MemoryAccess:
         self.cipher = cipher
         self.evidence = EvidenceStore(self)
 
+    async def initialize_install(self, applied: list[str], ceiling: Continuity) -> None:
+        """Seed only a new database, never a legacy or restored revision-zero row."""
+        if not {"001_init", "039_memory_access"}.issubset(applied) or ceiling == "off":
+            return
+        initial = LEGACY.model_copy(update={"continuity": ceiling})
+        blob = self.cipher.encrypt_json(initial.model_dump(), aad="memory_access:controls_enc:1:1")
+        await self.pool.execute(
+            "UPDATE memory_access SET revision=1, controls_enc=$1, key_version=$2 "
+            "WHERE id=1 AND revision=0",
+            blob,
+            self.cipher.key_id,
+        )
+
     async def reconcile_ceiling(self, ceiling: Continuity) -> None:
         """Persist reductions before starting readers. Never restore consent on upgrade."""
         rev, prefs = await self.read()

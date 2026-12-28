@@ -434,7 +434,7 @@ class ScopedRead:
         rows = await self.work.access.evidence.candidates(definitions, [*anchors, exchange])
         ranked = []
         versions = {}
-        words = set(tokenize(text))
+        topic = Topic.for_turn(text)
         for row_id, body, linked, observed, content in rows:
             direct = bool(exchange and exchange in linked)
             related = bool(linked.intersection(associated))
@@ -447,7 +447,7 @@ class ScopedRead:
                     self.gaps.add("stale")
                 continue
             versions.setdefault(body["locator"], set()).add(body["version"])
-            score = len(words.intersection(tokenize(body["locator"] + " " + content)))
+            score = topic.relevance(body["locator"] + " " + content)
             if not (direct or related or score):
                 continue
             ranked.append(((direct, related, score, observed), row_id, body, content))
@@ -495,6 +495,7 @@ class ScopedRead:
             return room
         rows = await self.transcript.recent(limit=64, scoped=True)
         words = set(tokenize(text))
+        topic = Topic.for_turn(text)
         ranked = []
         quoted = bool(self.message.reply_to_id)
         anchors = {a["exchange"]: a for a in self.focus.anchors}
@@ -529,7 +530,18 @@ class ScopedRead:
             if not self.work_revision and anchors.get(key, {}).get("work") and not quoted:
                 continue
             score = len(words.intersection(tokenize(row["text"])))
-            if direct or score or self_reference:
+            # Earlier *owner messages* are conversational context, not app
+            # evidence. Preserve named returns, short multilingual references
+            # and corrections without treating them as files or web sources.
+            if (
+                direct
+                or self_reference
+                or (
+                    score
+                    and not topic.media
+                    and (not topic.constrained or topic.relevance(row["text"]))
+                )
+            ):
                 ranked.append((direct, score, i))
 
         # The active conversation is not a search. Include the bounded,

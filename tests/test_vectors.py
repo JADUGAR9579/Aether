@@ -269,3 +269,43 @@ async def test_chunks_are_ordinaled_and_read_back_in_document_order(db) -> None:
     # the pages come back in order, and each names itself once
     assert document.index("slide 1") < document.index("slide 2")
     assert document.count("Doc: OSY.pdf") == len(rows)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("kind", "filename"),
+    [("shared_image", "display.jpg"), ("shared_video", "demo.mp4"), ("shared_audio", "speech.ogg")],
+)
+async def test_owner_media_vectors_keep_the_file_not_the_request(db, kind, filename):
+    from aether.authz.audit import AuditLog
+    from aether.config import ContactsConfig
+    from aether.scope import RecallScope, use_scope
+
+    embedder = FakeEmbedder()
+    vectors, cipher = _store(db, embedder)
+    events = EventStore(db, cipher, AuditLog(db), ContactsConfig(), indexer=vectors)
+    with use_scope(RecallScope("telegram", "owner", "account", "chat", "1")):
+        result = await events.ingest(
+            source="telegram",
+            kind=kind,
+            payload={
+                "filename": filename,
+                "media_id": 42,
+                "file_caption": "Exhibition",
+                "caption": "unrelated request",
+                "text": "robot at the festival",
+            },
+        )
+        assert result.stored
+        await vectors.wait_idle()
+        hits = await vectors.search("robot", min_similarity=0.01)
+        assert len(hits) == 1
+        hit = hits[0]
+        assert hit.event_id == result.event_id and hit.kind == kind and hit.filename == filename
+        assert (
+            "Exhibition" in hit.text
+            and "media id 42" in hit.text
+            and "unrelated request" not in hit.text
+        )
+    with use_scope(RecallScope("telegram", "owner", "account", "different", "1")):
+        assert not await vectors.search("robot", min_similarity=0.01)

@@ -116,7 +116,8 @@ which operations need approval.
 #### Continuity controls and tested limits
 
 **Availability:** The default deployment ceiling permits all four levels.
-Ongoing work starts off. The owner enables each additional level in **Memory &
+A fresh database starts at that ceiling (Delegation by default). An upgrade
+never raises an existing choice. The owner can change levels in **Memory &
 Context**. Lowering the ceiling withdraws higher levels at restart. See
 [memory choices](../reference/configuration.md#memory-choices-and-recovery)
 for upgrade and recovery instructions. The checks below use disposable
@@ -512,11 +513,14 @@ setting it `false` falls back to the previous vector-only recall.
    a restart rebuilds it from the sealed rows. The resident set is bounded by
    `memory.hot_chunks`; older chunks remain reachable through the vector path, which
    scans the sealed rows.
-3. **Fuse and select** (`retrieve.py`). Runs the lists in parallel and fuses them with
-   reciprocal rank fusion (k 60) plus the recency, entity, urgency, and salience weights
-   from `memory.*`. It gates on a minimum normalized score plus an entity,
-   query-term, or vector match. With `memory.query_rerank` on, a scoring model
-   can reorder close results after gating. Ranking has at most six seconds,
+3. **Fuse and select** (`retrieve.py`). Combine lists by reciprocal rank (k 60).
+   Check the requested source, period, filename, page, media type and subject
+   before applying bounded recency, entity, urgency and salience bonuses.
+   A paraphrase without shared subject words must clear a separate similarity
+   threshold. With `memory.query_rerank` on, a scoring model can reject all
+   results or reorder close or uncertain matches. Only surviving matches can
+   bring in related app records, one hop at most. A topic-specific recap must
+   trace entirely to direct matches. Ranking has at most six seconds,
    less when scoped recall needs time to finish. Timeouts, invalid rankings
    and missing models leave the original order intact. The new
    order supplies relevance scores for MMR (lambda 0.7), followed by a per-event

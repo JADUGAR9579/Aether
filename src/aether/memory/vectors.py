@@ -396,7 +396,8 @@ class VectorMemory:
         if not self.enabled or kind in _RICH_INDEX_KINDS:
             return
         parts = _chunk_text(source, kind, payload, occurred_at)
-        self._spawn(self._index_and_mark(event_id, source, kind, "", parts, occurred_at))
+        filename = str(payload.get("filename") or "") if kind.startswith("shared_") else ""
+        self._spawn(self._index_and_mark(event_id, source, kind, filename, parts, occurred_at))
 
     async def _index_and_mark(
         self,
@@ -660,7 +661,8 @@ class VectorMemory:
             else:
                 # _chunk_text already returns (location, text) parts
                 parts = _chunk_text(source, kind, payload, occurred_at)
-                await self._index_chunks(row["id"], source, kind, "", parts, occurred_at)
+                filename = str(payload.get("filename") or "") if kind.startswith("shared_") else ""
+                await self._index_chunks(row["id"], source, kind, filename, parts, occurred_at)
             await self._mark_indexed(row["id"])
         return len(rows)
 
@@ -877,9 +879,15 @@ def _chunk_text(
         from .uploads import upload_text
 
         body = upload_text(p)
-        heading = " ".join(str(p[k]) for k in ("filename", "caption", "file_caption") if p.get(k))
-        text = (heading + "\n" + body).strip()
-        return [("", text[i : i + 4000]) for i in range(0, len(text), 4000)]
+        caption = p.get("file_caption", p.get("caption"))
+        heading = " ".join(str(value) for value in (p.get("filename"), caption) if value)
+        if p.get("media_id") is not None:
+            heading += f" (media id {p['media_id']})"
+        return [
+            ("", (heading + "\n" + piece).strip())
+            for piece in (split_text(body) or [""])
+            if heading or piece
+        ]
     if kind == "shared_image":
         bits = []
         # the file's own facts lead the chunk — a later "send it back"
@@ -891,7 +899,7 @@ def _chunk_text(
         bits.extend(
             [
                 str(p.get("description") or p.get("text") or ""),
-                str(p.get("caption") or ""),
+                str(p.get("file_caption", p.get("caption")) or ""),
                 "people: " + ", ".join(p["people"]) if p.get("people") else "",
                 "visible text: " + " | ".join(p["text_visible"]) if p.get("text_visible") else "",
             ]

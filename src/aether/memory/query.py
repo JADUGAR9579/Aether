@@ -136,6 +136,23 @@ class RouteFilters:
     time_from: datetime | None = None
     time_until: datetime | None = None
     urgency_min: int = 0
+    entity_names: tuple[str, ...] = ()
+
+    def accepts(self, hit) -> bool:
+        """Apply the same source, document and time limits to every search list."""
+        if (
+            self.source
+            and hit.source != self.source
+            and not (self.source == "mail" and (hit.kind == "mail" or hit.source == "gmail"))
+        ):
+            return False
+        if self.doc_ref and self.doc_ref.casefold() != hit.filename.casefold():
+            return False
+        if self.location and not re.search(rf"\b{re.escape(self.location)}\b", hit.location, re.I):
+            return False
+        return (self.time_from is None or hit.occurred_at >= self.time_from) and (
+            self.time_until is None or hit.occurred_at < self.time_until
+        )
 
 
 @dataclass(frozen=True)
@@ -391,7 +408,13 @@ def classify(
     named = _named_entity_ids(text, entity_names or {})
     if named:
         routes.append("person")
-        filters = _with_entities(filters, named)
+        filters = RouteFilters(
+            **{
+                **filters.__dict__,
+                "entity_ids": named,
+                "entity_names": tuple(entity_names[i] for i in named),
+            }
+        )
     elif name_hint and _SAME_PERSON_RE.search(text):
         routes.append("person")
 

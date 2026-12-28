@@ -80,7 +80,7 @@ from .memory.pipeline import QueryPipeline, retrieval_config_from
 from .memory.retrieve import listwise_reranker
 from .memory.salience import LLMJudge, Salience
 from .memory.seal_migrate import seal_for_cutover
-from .memory.storage import StorageGuardError, enforce_schema
+from .memory.storage import MemoryAccess, StorageGuardError, enforce_schema
 from .memory.summaries import LLMSummarizer, Summaries, SummaryJob
 from .memory.vectors import VectorMemory
 from .memory.views import Views
@@ -199,6 +199,7 @@ def create_app(
                 raise StartupError(str(exc)) from exc
 
         applied = await run_migrations(pool, before=_seal_before_migration)
+        await MemoryAccess(pool, cipher).initialize_install(applied, config.continuity_ceiling)
         log.info("database ready (migrations applied this boot: %s)", applied or "none")
         # the storage guard: refuse to run on a schema that still stores
         # user-derived content in plain columns. Warns during the migration
@@ -824,6 +825,7 @@ def create_app(
             config_manager=config_manager,
             workspace=workspace,
             vectors=vectors,
+            relevance_vector_floor=config.memory.relevance_vector_floor,
             pipeline=query_pipeline,
             transcript=chat_history,
             timezone=config.memory.default_timezone,

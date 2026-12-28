@@ -14,10 +14,14 @@ Notable changes to Aether are grouped by release. This project follows
   `memory.summaries`, `memory.query_rerank` and `proactive.enabled` to `false`
   before starting. Review overrides and enabled private chats. Custom skill
   lists need `draft_review` for reviewed checks. No new migration is required.
-- `continuity_ceiling` now defaults to `delegation`. Ongoing work remains off
-  until you opt in, one level at a time in **Memory & Context**. Set the ceiling
-  to `"off"` to hide it. Lowering the ceiling withdraws higher permissions;
-  raising it again does not restore them.
+- New databases start ongoing work at `continuity_ceiling`, **Delegation**
+  by default. Set a lower level or `"off"` before first startup if preferred.
+  Upgrades do not raise existing choices. Review them in **Memory & Context**.
+  Lowering the ceiling withdraws higher permissions; raising it again does not
+  restore them. Draft checks and handoffs still require separate approval.
+- Search may ask the scoring model to check even a single uncertain match.
+  Set `memory.query_rerank` to `false` to skip this review. The default
+  `memory.relevance_vector_floor` for paraphrases rises from 0.5 to 0.7.
 
 - Rebuild the WhatsApp bridge and restart Aether for the new quoted file handling.
 
@@ -64,7 +68,7 @@ Notable changes to Aether are grouped by release. This project follows
   Review existing open promises in Memory & Context; use **Mark done** to
   stop a reminder without deleting its source, or **Forget** to remove it.
 
-- New ongoing work stays off. Older memory choices do not opt you in.
+- Older memory choices without an ongoing work level remain off.
   Keep the matching encryption keys and use a compatible reader. After a
   restore, reapply later deletions and access restrictions before reconnecting
   services. See [memory recovery](docs/reference/configuration.md#memory-choices-and-recovery).
@@ -246,6 +250,13 @@ Notable changes to Aether are grouped by release. This project follows
   The **Saved priorities** card has been removed.
 
 ### Fixed
+
+- Search checks the subject and requested file, page, date or mail source
+  before ranking. Unrelated urgent events and daily digests no longer qualify
+  just because they are recent. The scoring model can reject every result.
+- Newly indexed owner media keep the filename and original caption instead of
+  treating a question about a quoted file as the file's caption. Vector search
+  uses extracted text, descriptions and transcripts, not raw pixels or sound.
 
 - Media follow-ups can reopen originals for visual, spoken or document details
   without substituting unrelated app results. Audio checks can use the media

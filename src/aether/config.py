@@ -318,7 +318,7 @@ class MemoryConfig(BaseModel):
     query_pipeline: bool = True
     # -- retrieval ranking (plan.md section 5) -- the eval tunes these --
     # an optional listwise rerank: one small-model call only when the
-    # remaining candidate pool is broad and the score margin is low.
+    # matches are close or a paraphrase needs validation.
     query_rerank: bool = True
     rerank_margin: float = 0.15
     rrf_k: int = 60
@@ -331,12 +331,10 @@ class MemoryConfig(BaseModel):
     w_salience: float = 0.15
     half_life_mail_days: float = 3.0
     half_life_doc_days: float = 30.0
-    # the relevance gate: a hit must reach this share of the pool's best
-    # fused score and carry an entity or query-term match, or the turn
-    # abstains with NO_RELEVANT_MEMORY
+    # Relative confidence *after* independent subject and source checks.
     relevance_floor: float = 0.45
-    # a vector-only paraphrase passes the gate at or above this cosine
-    relevance_vector_floor: float = 0.5
+    # Minimum cosine for a paraphrase with no lexical overlap.
+    relevance_vector_floor: float = 0.7
     pack_token_budget: int = 2_500
     max_chunks_per_event: int = 3
     max_packed_lines: int = 8
@@ -639,7 +637,7 @@ class ProvidersConfig(BaseModel):
 
 
 class AppConfig(BaseModel):
-    # Available features, not consent. Encrypted owner choices start at off.
+    # Initial choice for new databases; only an upper bound on existing choices.
     continuity_ceiling: Continuity = "delegation"
     llm: LLMConfig = Field(default_factory=LLMConfig)
     db: DatabaseConfig = Field(default_factory=DatabaseConfig)

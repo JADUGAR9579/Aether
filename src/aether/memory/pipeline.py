@@ -27,6 +27,7 @@ from .indexes import MemoryIndex
 from .lexical import LexicalIndex
 from .query import RewriteCache, Routing, classify, rewrite
 from .retrieve import Packed, RetrievalConfig, Retriever
+from .timewindow import zone
 from .topics import Topic
 from .views import Views
 
@@ -65,7 +66,7 @@ def retrieval_config_from(memory: Any) -> RetrievalConfig:
         half_life_mail_days=float(getattr(memory, "half_life_mail_days", 3.0)),
         half_life_doc_days=float(getattr(memory, "half_life_doc_days", 30.0)),
         gate_min_score=float(getattr(memory, "relevance_floor", 0.45)),
-        gate_min_vector=float(getattr(memory, "relevance_vector_floor", 0.5)),
+        gate_min_vector=float(getattr(memory, "relevance_vector_floor", 0.7)),
         pack_token_budget=int(getattr(memory, "pack_token_budget", 2_500)),
         max_chunks_per_event=int(getattr(memory, "max_chunks_per_event", 3)),
         max_lines=int(getattr(memory, "max_packed_lines", 8)),
@@ -89,6 +90,7 @@ class QueryPipeline:
         timezone: str = "Asia/Kolkata",
         reranker: Any = None,
     ) -> None:
+        self._zone = zone(timezone)
         self._rewrite_cache = RewriteCache()
         self._retriever = Retriever(
             lexical,
@@ -120,7 +122,9 @@ class QueryPipeline:
     ) -> PipelineResult:
         """The whole query half of section 5 for one question."""
         now = now or datetime.now(UTC)
-        routing = classify(text, focus=focus, entity_names=entity_names, now=now)
+        routing = classify(
+            text, focus=focus, entity_names=entity_names, now=now.astimezone(self._zone)
+        )
         if force_attention and "attention" not in routing.routes:
             # an unprompted tick whose observations carry urgency: the
             # structured view is the proactive path's own retrieval

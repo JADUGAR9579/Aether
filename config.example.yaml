@@ -6,10 +6,6 @@
 # Every field is marked REQUIRED or optional with its default. Structure
 # only: agent cadence, thresholds and budgets default in code.
 
-# Only "off" is supported. This deployment limit does not disable existing
-# memory or grant consent. Review choices in Memory & Context after restore.
-continuity_ceiling: "off"
-
 llm:
   # REQUIRED one of: anthropic | openai | gemini | ollama | nvidia | groq
   provider: anthropic
@@ -88,8 +84,9 @@ authz:
   # optional (default: 24)
   approval_ttl_hours: 24.0
 
-# Maximum available ongoing-work features, not owner consent.
-# off | local | learning | handoff | delegation
+# Initial level for a fresh database and maximum ongoing-work level.
+# Existing owner choices never increase on restart.
+# "off" | local | learning | handoff | delegation
 continuity_ceiling: delegation
 
 memory:

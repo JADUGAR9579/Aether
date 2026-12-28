@@ -247,9 +247,11 @@ immediately and survive restart. If another session changed them, refresh
 before trying again. If the store cannot be read, Aether stops processing
 new chat rather than assuming permission. The top-level deployment setting
 `continuity_ceiling` limits the **Ongoing work** choices available to the owner.
-It defaults to `delegation`, but the saved choice starts at **Off**. A higher
-ceiling never grants consent. Select each level in order, waiting for “Memory
-choices saved” between changes. Each includes the ones above it:
+On a new database the saved choice starts at this limit, **Delegation** by
+default. Set a lower limit before first startup to start there instead.
+Upgrades and restores keep existing choices, including **Off**. Raising the
+limit never raises a saved choice. To increase it manually, select each level
+in order and wait for “Memory choices saved”. Each includes the ones above it:
 
 | Ceiling | What the owner can enable |
 | --- | --- |
@@ -337,8 +339,8 @@ in-flight action against its receipt before issuing a new request.
 | --- | --- | --- |
 | `query_pipeline` | `true` | The routed retrieval pipeline (route, lexical + structured + optional vector, fuse, gate, cite); `false` keeps the vector-only recall |
 | `enrichment` | `true` | Model classification at write time (urgency, deadlines, commitments, summary); the deterministic floor always runs. It also extracts candidate facts |
-| `query_rerank` | `true` | With the query pipeline and a scoring model, send up to 30 relevant excerpts (480 characters each) for an extra ranking call only when more than 12 qualify and the top scores are close. Invalid or late results keep the original order. Restart after changing this setting. |
-| `rerank_margin` | `0.15` | Rerank only when the gap between the top two scores is below this fraction of the best score. |
+| `query_rerank` | `true` | With the query pipeline and a scoring model, send up to 30 eligible excerpts (480 characters each) for an extra review when scores are close or a match is uncertain, even for one result. The model can reject any or all. Invalid or late results keep the original filtered order. Restart after changing this setting. |
+| `rerank_margin` | `0.15` | Scores count as close when the gap between the top two is below this fraction of the best score. |
 | `summaries` | `true` | Model-written thread, daily and weekly summaries when a scoring model is available. At most 24 attempts per configured local day, including failed calls. Separate from proactive task limits |
 | `summary_thread_messages` | `10` | New messages before a thread summary refreshes |
 | `core_facts_chars` | `1500` | Character budget for the always-on facts block |
@@ -351,7 +353,8 @@ in-flight action against its receipt before issuing a new request.
 | `mmr_lambda` | `0.7` | Relevance versus diversity in selection (0.7 keeps relevance ahead) |
 | `w_recency` / `w_entity` / `w_urgency` / `w_salience` | `0.35` / `0.25` / `0.25` / `0.15` | Ranking signal weights, tuned by the golden set |
 | `half_life_mail_days` / `half_life_doc_days` | `3` / `30` | Recency decay half-lives by content type |
-| `relevance_floor` | `0.45` | Gate: a hit must reach this share of the pool's best fused score |
+| `relevance_floor` | `0.45` | Minimum share of the best subject match after independent relevance and source checks, before importance bonuses |
+| `relevance_vector_floor` | `0.7` | Minimum cosine similarity for a paraphrase with no shared subject words. Cannot override explicit source or identity constraints. |
 | `pack_token_budget` | `2500` | Prompt budget for packed memory |
 | `max_search_rounds` | `3` | How many times the model may call `memory_search` in one turn |
 | `default_timezone` | `Asia/Kolkata` | IANA time zone for the current time supplied to the model each turn, deadlines and relative dates. Use a name such as `America/New_York` for automatic daylight saving changes. Invalid names fall back to UTC. |

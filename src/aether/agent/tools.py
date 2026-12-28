@@ -26,7 +26,7 @@ from ..alerts.spec import STYLES, AlertSpec
 from ..authz.audit import verification_text
 from ..authz.policy import MCP_WARNING
 from ..chat.search import TranscriptQuery, conversation_intent
-from ..config import ToolsConfig
+from ..config import MemoryConfig, ToolsConfig
 from ..connectors.base import Attachment
 from ..connectors.registry import RegisteredTool, ToolRegistry
 from ..llm.types import WireSpec, with_plain_param
@@ -34,6 +34,7 @@ from ..memory.access import revision
 from ..memory.contact_files import ContactFiles
 from ..memory.lexical import tokenize
 from ..memory.timewindow import zone
+from ..memory.topics import relevant_vectors
 from ..memory.uploads import scoped_uploads, searchable
 from ..message_catalog import render as render_message
 from ..origin import OriginKind, current_origin
@@ -970,6 +971,7 @@ def register_native_tools(
     config_manager: Any = None,
     workspace: Any = None,
     vectors: Any = None,
+    relevance_vector_floor: float = MemoryConfig().relevance_vector_floor,
     pipeline: Any = None,
     transcript: Any = None,
     timezone: str = "UTC",
@@ -1289,7 +1291,12 @@ def register_native_tools(
         if vectors is None or not vectors.enabled:
             return ToolOutcome.unavailable(FAILURE_REPLY)
         try:
-            hits = await vectors.search(query, limit=limit)
+            hits = relevant_vectors(
+                await vectors.search(query, limit=max(30, limit)),
+                query,
+                floor=relevance_vector_floor,
+                now=datetime.now(zone(timezone)),
+            )[:limit]
         except Exception:
             log.warning("memory_search failed — embedding layer error", exc_info=True)
             return ToolOutcome.error(FAILURE_REPLY)

@@ -96,7 +96,7 @@ from ..memory.timewindow import in_quiet_window as _in_quiet_window
 from ..memory.timewindow import local_clock as _local_clock
 from ..memory.timewindow import local_stamp, zone
 from ..memory.timewindow import parse_quiet_hours as _parse_quiet_hours
-from ..memory.topics import Topic, related_activity
+from ..memory.topics import Topic, related_activity, relevant_vectors
 from ..memory.uploads import (
     UPLOAD_KINDS,
     FileContext,
@@ -5872,9 +5872,13 @@ class AgentLoop:
                 )
             )
             candidates: list[tuple[int, str, str, str, str]] = []
-            for hit in hits:
-                if topic and not topic.supports(hit.text):
-                    continue
+            for hit in relevant_vectors(
+                hits,
+                query,
+                topic=topic,
+                floor=self._config.memory.relevance_vector_floor,
+                now=datetime.now(zone(self._config.memory.default_timezone)),
+            ):
                 candidates.append(
                     (hit.event_id, hit.source, hit.kind, await self._hit_header(hit), hit.text)
                 )
