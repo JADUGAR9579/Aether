@@ -61,10 +61,13 @@ async def test_owner_opt_in_and_restrictive_restart(db, legacy):
             cipher.key_id,
         )
         await ChatHistory(db, cipher).append("telegram", "in", "unbound-marker")
-    config = AppConfig()
-    assert config.continuity_ceiling == "off"
+    defaults = AppConfig()
+    assert defaults.continuity_ceiling == "delegation"
+    assert defaults.memory.summaries and defaults.proactive.enabled and defaults.memory.query_rerank
+    assert "draft_review" in defaults.proactive.skills
+    config = AppConfig(continuity_ceiling="off")
     with pytest.raises(ValidationError):
-        AppConfig(continuity_ceiling="local")
+        AppConfig(continuity_ceiling="unknown")
     app = _app(config=config, memory_control=world.control)
     store = WorkStore(
         access,

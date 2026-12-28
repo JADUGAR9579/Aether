@@ -12,6 +12,8 @@ import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .memory.access import Continuity
+
 
 class Settings(BaseSettings):
     """Secrets, loaded from the environment (and an optional .env file).
@@ -316,9 +318,8 @@ class MemoryConfig(BaseModel):
     query_pipeline: bool = True
     # -- retrieval ranking (plan.md section 5) -- the eval tunes these --
     # an optional listwise rerank: one small-model call only when the
-    # candidate pool is broad and the score margin is low. Off until the
-    # evaluation shows it beats the fused order it would replace.
-    query_rerank: bool = False
+    # remaining candidate pool is broad and the score margin is low.
+    query_rerank: bool = True
     rerank_margin: float = 0.15
     rrf_k: int = 60
     retrieve_pool: int = 30
@@ -342,9 +343,8 @@ class MemoryConfig(BaseModel):
     # the always-on facts block: standing rules and query-relevant claims,
     # capped in characters because facts are curated and few
     core_facts_chars: int = 1_500
-    # model-written thread/daily/weekly summaries. Off by default: it is a
-    # new per-window model cost, like enrichment.
-    summaries: bool = False
+    # One eligible summary per pass, bounded by the daily attempt budget.
+    summaries: bool = True
     # a thread summary refreshes once this many new messages have landed
     summary_thread_messages: int = 10
     # memory_search stays a model tool; each turn may call it this many times
@@ -499,7 +499,7 @@ class WorkspaceConfig(BaseModel):
 
 
 class ProactiveConfig(BaseModel):
-    """The background worker — off by default, every cap a hard stop.
+    """The background worker — on by default, every cap a hard stop.
     The worker reads this section live on every cycle, so a change made
     in chat or the panel applies from the next cycle without a restart.
 
@@ -509,7 +509,7 @@ class ProactiveConfig(BaseModel):
     worker's own initiative.
     """
 
-    enabled: bool = False
+    enabled: bool = True
     # how often the worker looks around; a cycle that finds nothing
     # costs nothing but the look
     interval_minutes: float = 30.0
@@ -521,7 +521,7 @@ class ProactiveConfig(BaseModel):
     notify_daily_cap: int = 5
     # which skills the worker may run; names not in the registry are ignored
     skills: list[str] = Field(
-        default_factory=lambda: ["followups", "research", "media", "preparation"]
+        default_factory=lambda: ["followups", "research", "media", "preparation", "draft_review"]
     )
     # -- the proactive path (plan.md section 6) --
     # due commitment reminders (24h/2h/15m scaled by urgency, then one
@@ -639,9 +639,8 @@ class ProvidersConfig(BaseModel):
 
 
 class AppConfig(BaseModel):
-    # The deployment ceiling never constitutes owner consent. Reject higher
-    # levels until their collection and revocation paths are shipped.
-    continuity_ceiling: Literal["off"] = "off"
+    # Available features, not consent. Encrypted owner choices start at off.
+    continuity_ceiling: Continuity = "delegation"
     llm: LLMConfig = Field(default_factory=LLMConfig)
     db: DatabaseConfig = Field(default_factory=DatabaseConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)

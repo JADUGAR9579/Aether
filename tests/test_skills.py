@@ -433,7 +433,13 @@ async def test_media_revalidate_reads_the_file_back() -> None:
 
 
 def test_the_registry_names_match_the_configured_skill_list() -> None:
-    assert [s.name for s in build_skills()] == ProactiveConfig().skills
+    from aether.skills.draft_review import DraftReviewSkill
+
+    # Never discover a draft through the general opportunity queue. The
+    # delegated lane requires a reviewed, version-bound input instead.
+    names = [s.name for s in build_skills()]
+    assert DraftReviewSkill.name not in names
+    assert [*names, DraftReviewSkill.name] == ProactiveConfig().skills
     # every registry skill declares its plain-words identity for the cards
     for skill in build_skills():
         assert skill.description

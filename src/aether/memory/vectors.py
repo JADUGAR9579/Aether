@@ -873,6 +873,13 @@ def _chunk_text(
         return [("", str(p["text"]))]
     if kind == MAIL_KIND:
         return [("", text) for text in _mail_chunks(p, occurred_at)]
+    if kind in ("shared_video", "shared_audio"):
+        from .uploads import upload_text
+
+        body = upload_text(p)
+        heading = " ".join(str(p[k]) for k in ("filename", "caption", "file_caption") if p.get(k))
+        text = (heading + "\n" + body).strip()
+        return [("", text[i : i + 4000]) for i in range(0, len(text), 4000)]
     if kind == "shared_image":
         bits = []
         # the file's own facts lead the chunk — a later "send it back"
@@ -883,7 +890,7 @@ def _chunk_text(
             )
         bits.extend(
             [
-                str(p.get("description") or ""),
+                str(p.get("description") or p.get("text") or ""),
                 str(p.get("caption") or ""),
                 "people: " + ", ".join(p["people"]) if p.get("people") else "",
                 "visible text: " + " | ".join(p["text_visible"]) if p.get("text_visible") else "",

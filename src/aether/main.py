@@ -77,6 +77,7 @@ from .memory.inbound import DbInboundStates
 from .memory.indexes import MemoryIndex
 from .memory.lexical import LexicalIndex
 from .memory.pipeline import QueryPipeline, retrieval_config_from
+from .memory.retrieve import listwise_reranker
 from .memory.salience import LLMJudge, Salience
 from .memory.seal_migrate import seal_for_cutover
 from .memory.storage import StorageGuardError, enforce_schema
@@ -566,15 +567,10 @@ def create_app(
             enrichment=config.memory.enrichment,
         )
         app.state.commitments = commitments
-        # the summaries store and its generator. Generation is a model call,
-        # so it rides memory.summaries and is off by default; the store
-        # itself is always present so an existing summary is readable.
+        # The job reads the live switch on each pass, including after an
+        # initially disabled installation enables summaries without restarting.
         summaries = Summaries(pool, cipher)
-        summarizer = (
-            LLMSummarizer(judge_provider)
-            if judge_provider is not None and config.memory.summaries
-            else None
-        )
+        summarizer = LLMSummarizer(judge_provider) if judge_provider is not None else None
         app.state.summaries = summaries
         # the structured views (attention, commitments, entity timeline), the
         # per-chat focus object, the live-state conclusions cache and the
@@ -612,6 +608,7 @@ def create_app(
             vectors=vectors,
             summaries=summaries,
             cfg=retrieval_config_from(config.memory),
+            reranker=listwise_reranker(judge_provider) if judge_provider is not None else None,
             timezone=config.memory.default_timezone,
         )
         app.state.query_pipeline = query_pipeline
@@ -851,7 +848,7 @@ def create_app(
             if config.tools.manifest_audit == "warn":
                 log.warning("tool manifest audit: %s", detail)
 
-        # the background worker — off by default and self-gating on
+        # the background worker — on by default and self-gating on
         # proactive.enabled every cycle, so it always spins and /resume
         # never needs a restart. Its own pause (the anomaly monitor, a
         # /pause) persists through the config store, and its notifications

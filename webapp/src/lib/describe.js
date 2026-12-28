@@ -220,7 +220,7 @@ const NATIVE_TOOLS = {
   "schedule__create": "Scheduling an action for later",
   "screen__capture": "Requesting a screenshot",
   "media__find": "Finding a stored file",
-  "media__view": "Looking at a stored image",
+  "media__view": "Inspecting a stored file",
   "media__share": "Sharing a stored file",
   "media__generate": "Making an image",
   "media__edit": "Editing a stored video",

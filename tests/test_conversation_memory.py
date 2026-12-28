@@ -145,3 +145,34 @@ async def test_model_can_restore_and_correct_an_earlier_subject_without_rewritin
     selected, _ = await resolve(_msg("What about him?"), prior)
     assert [t.key for t in selected.turns] == ["a", "c"]
     assert question in selected.topic("What about him?").query
+
+
+def test_recording_excerpt_keeps_dialogue_not_just_the_first_page():
+    from aether.memory.uploads import media_excerpt, upload_text
+
+    text = upload_text(
+        {
+            "description": "Short talk",
+            "text_visible": ["A sign"],
+            "text_spoken": ["00:01 Start", "word " * 5000, "00:55 Final answer"],
+            "transcript": [{"timestamp": "00:02", "speaker": "Tom", "text": "Welcome"}],
+        }
+    )
+    excerpt = media_excerpt(text, set(), 3200)
+    assert len(excerpt) <= 3200
+    assert "Short talk" in excerpt and "00:02 Tom Welcome" in excerpt
+    assert "00:55 Final answer" in excerpt and "Visible text (not speech)" in excerpt
+
+
+async def test_topic_resolver_knows_type_but_does_not_receive_private_transcript():
+    from types import SimpleNamespace
+
+    upload = SimpleNamespace(
+        kind="shared_video", meta={"source_message": "clip"}, payload={"text": "private transcript"}
+    )
+    prior = [ExchangeRef("q", "check this", files=("clip",))]
+    model = FakeProvider([Turn(text='{"choice":1,"local":true}')])
+    selected, _ = await resolve(_msg("usme kya bola?"), prior, model, uploads=[upload])
+    assert selected.files == ("clip",)
+    prompt = model.calls[0][1][0].text
+    assert "video" in prompt and "private transcript" not in prompt

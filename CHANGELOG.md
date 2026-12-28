@@ -8,6 +8,17 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Restart after upgrading. Automatic summaries, reranking close search results
+  and the proactive worker now default to on. Existing explicit settings win.
+  To avoid extra provider calls, mail preparation or notices, set
+  `memory.summaries`, `memory.query_rerank` and `proactive.enabled` to `false`
+  before starting. Review overrides and enabled private chats. Custom skill
+  lists need `draft_review` for reviewed checks. No new migration is required.
+- `continuity_ceiling` now defaults to `delegation`. Ongoing work remains off
+  until you opt in, one level at a time in **Memory & Context**. Set the ceiling
+  to `"off"` to hide it. Lowering the ceiling withdraws higher permissions;
+  raising it again does not restore them.
+
 - Rebuild the WhatsApp bridge and restart Aether for the new quoted file handling.
 
 - With memory on, Aether now saves new WhatsApp owner conversations encrypted
@@ -101,6 +112,11 @@ Notable changes to Aether are grouped by release. This project follows
   No new environment variables are required.
 
 ### Added
+
+- Saved objectives, versioned drafts, reviewed methods, temporary handoffs and
+  separately approved draft checks are available through the owner controls.
+  WhatsApp work follows the verified account link; temporary reviews expire
+  on reconnect.
 
 - Search files from allowed WhatsApp chats and explicitly listed Telegram,
   Discord and Gmail contacts by sender, message and contents. Ask about the
@@ -230,6 +246,13 @@ Notable changes to Aether are grouped by release. This project follows
   The **Saved priorities** card has been removed.
 
 ### Fixed
+
+- Media follow-ups can reopen originals for visual, spoken or document details
+  without substituting unrelated app results. Audio checks can use the media
+  sandbox budget. WhatsApp can find and return owner uploads after reconnect.
+- Summary generation can start after being enabled on a running instance.
+  Search reranking now reaches the configured scoring model and survives final
+  selection, with a fallback for unavailable or invalid rankings.
 
 - Short follow-ups about a shared image or video now use its actual file type
   and available analysis instead of picking an unrelated email about a video

@@ -13,15 +13,73 @@ from .topics import Topic
 UPLOAD_KINDS = frozenset({"shared_doc", "shared_image", "shared_audio", "shared_video"})
 
 
-def _text(payload):
+def _lines(value):
+    if isinstance(value, str):
+        return [value] if value else []
+    if not isinstance(value, list):
+        return []
+    lines = []
+    for item in value:
+        if isinstance(item, str):
+            lines.append(item)
+        elif isinstance(item, dict) and item.get("text"):
+            lines.append(
+                " ".join(str(item[k]) for k in ("timestamp", "speaker", "text") if k in item)
+            )
+    return lines
+
+
+def upload_text(payload):
+    """Both structured uploads and plain/legacy WhatsApp perception text."""
     parts = []
-    for key in ("text", "description", "text_visible", "transcript", "summary", "notable"):
-        value = payload.get(key)
-        if isinstance(value, list):
-            parts.extend(v for v in value if isinstance(v, str))
-        elif isinstance(value, str) and value:
-            parts.append(value)
-    return "\n".join(parts)[:20000]
+    for key in (
+        "text",
+        "description",
+        "people",
+        "text_visible",
+        "summary",
+        "notable",
+        "understand_note",
+        "transcribe_note",
+        "seen_note",
+        "speech_status",
+        "transcript",
+        "text_spoken",
+        "last_statements",
+    ):
+        lines = _lines(payload.get(key))
+        if lines and key in ("transcript", "text_spoken"):
+            parts.append("Spoken words:")
+        if lines and key == "text_visible":
+            parts.append("Visible text (not speech):")
+        parts.extend(lines)
+    text = "\n".join(parts)
+    return text if len(text) <= 20_000 else text[:14995] + " … " + text[-5000:]
+
+
+def media_excerpt(text, terms, limit):
+    """Retain the description, matching sections and final dialogue together."""
+    if len(text) <= limit:
+        return text
+    tail = limit // 3
+    head = _excerpt(text[:-tail], terms, limit - tail - 3, ())
+    return head + " … " + text[-tail:]
+
+
+def source_message(row):
+    return row.meta.get("source_message") or row.payload.get("source_message")
+
+
+def file_kind(row):
+    return row.kind.removeprefix("shared_").replace("doc", "document")
+
+
+def searchable(row):
+    data = row.payload
+    # A WhatsApp quote stores the request itself under caption. It isn't
+    # evidence of the file's subject; index the actual file caption instead.
+    caption = data.get("file_caption", data.get("caption", ""))
+    return " ".join((str(data.get("filename", "")), str(caption), upload_text(data)))
 
 
 def _prior_selection(text, terms, previous):
@@ -100,6 +158,10 @@ async def available_uploads(store, message):
     """One bounded access-checked snapshot for topic matching and excerpt selection."""
     if not message.scope or message.scope != current_scope() or message.reply_file_context:
         return []
+    return await scoped_uploads(store, message.memory_revision)
+
+
+async def scoped_uploads(store, memory_revision):
     with upload_scope():
         await require_access()
         rows = await store.recent_uploads()
@@ -110,7 +172,7 @@ async def available_uploads(store, message):
             if visible_event(row)
             and row.kind in UPLOAD_KINDS
             and isinstance(row.payload, dict)
-            and row.meta.get("memory_revision") == message.memory_revision
+            and row.meta.get("memory_revision") == memory_revision
         ]
 
 
@@ -118,13 +180,8 @@ def upload_matches(rows, terms):
     """Expose only the current question's overlapping terms, never file contents."""
     matches = {}
     for row in rows:
-        data = row.payload
-        source = row.meta.get("source_message") or data.get("source_message")
-        if source:
-            text = " ".join(
-                (str(data.get("filename", "")), str(data.get("file_caption", "")), _text(data))
-            )
-            matches.setdefault(source, set()).update(terms.intersection(tokenize(text)))
+        if source := source_message(row):
+            matches.setdefault(source, set()).update(terms.intersection(tokenize(searchable(row))))
     return matches
 
 
@@ -147,7 +204,7 @@ def select_excerpts(rows, message, *, prior_refs=(), previous=(), missing=False,
     ranked = []
     for row in rows:
         payload = row.payload
-        source = row.meta.get("source_message") or payload.get("source_message")
+        source = source_message(row)
         direct = bool(source and source in (message.message_id, message.reply_to_id))
         active = bool(
             source and (source in prior_refs or payload.get("request_message") in prior_refs)
@@ -156,24 +213,39 @@ def select_excerpts(rows, message, *, prior_refs=(), previous=(), missing=False,
             missing or message.attachments or (not active and (message.reply_to_id or prior_refs))
         ):
             continue
-        text = _text(payload)
-        if missing and not text:
+        text = upload_text(payload)
+        if missing and not text and not payload.get("media_id"):
             continue
         name = str(payload.get("filename") or "file")[:255]
         named = bool(
             len(name) > 2
             and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", message.text, re.I)
         )
-        hits = topic.matches(text)
+        hits = topic.matches(searchable(row))
+        kind = file_kind(row)
+        # A file type plus a subject is a stronger clue than an isolated noun.
+        typed = kind in terms and bool(
+            (terms - {kind, "any"}).intersection(tokenize(searchable(row)))
+        )
         # One ordinary word cannot revive an unrelated document. A distinct
         # name in a short question can still identify a row after restart.
         if not (
-            direct or active or named or hits >= 2 or hits and names.intersection(tokenize(text))
+            direct
+            or active
+            or named
+            or typed
+            or hits >= 2
+            or hits
+            and names.intersection(tokenize(text))
         ):
             continue
-        score = (direct, named and not comparison, active, hits, row.occurred_at)
-        focus, prior = _prior_selection(text, terms, previous if active else ())
-        excerpt = _excerpt(text, terms, 3200, prior)
+        score = (direct, named and not comparison, active, typed, hits, row.occurred_at)
+        focus = ""
+        if kind == "document":
+            focus, prior = _prior_selection(text, terms, previous if active else ())
+            excerpt = _excerpt(text, terms, 3200, prior)
+        else:
+            excerpt = media_excerpt(text, terms, 3200)
         ranked.append(
             (
                 score,
@@ -181,8 +253,7 @@ def select_excerpts(rows, message, *, prior_refs=(), previous=(), missing=False,
                 excerpt,
                 {
                     "file": name,
-                    "type": "File type: "
-                    + row.kind.removeprefix("shared_").replace("doc", "document"),
+                    "type": "File type: " + kind,
                     "format": payload.get("media_type", ""),
                     "coverage": "saved excerpt" if excerpt else "contents unavailable",
                     **({"media id": payload["media_id"]} if payload.get("media_id") else {}),
@@ -206,10 +277,14 @@ def select_excerpts(rows, message, *, prior_refs=(), previous=(), missing=False,
     if not ranked:
         return FileContext()
     best = ranked[0][0]
-    chosen = [item for item in ranked if item[0][:3] == best[:3]][:2]
+    chosen = [
+        item
+        for item in ranked
+        if item[0][:3] == best[:3] and (comparison or not best[3] or item[0][3])
+    ][:2]
     return FileContext(
         json.dumps([entry for _, _, _, entry in chosen], ensure_ascii=False),
-        tuple(source for _, source, _, _ in chosen if source),
+        tuple(dict.fromkeys(source for _, source, _, _ in chosen if source)),
         tuple(text for _, _, text, _ in chosen if text),
         chosen[0][3].get("latest row selection", "") if len(chosen) == 1 else "",
     )

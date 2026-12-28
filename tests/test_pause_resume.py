@@ -17,7 +17,9 @@ UNWIRED = (
 async def test_pause_when_already_off_answers_honestly() -> None:
     provider = FakeProvider([])  # any LLM call in a command test is a bug
     manager = FakeConfigManager()
-    kit = LoopKit(provider, config_manager=manager)  # enabled=False by default
+    kit = LoopKit(
+        provider, config_manager=manager, config=AppConfig(proactive=ProactiveConfig(enabled=False))
+    )
     kit.loop.submit_message(_msg("/pause"))
     await kit.loop._tick()
 

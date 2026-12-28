@@ -14,7 +14,7 @@ from .methods import safe
 from .storage import OutputUnavailable, current_work, work_rows
 
 ACTIONS = ("preview_handoff", "handoff", "revoke_handoff")
-NAMES = {"telegram": "Telegram", "discord": "Discord"}
+NAMES = {"telegram": "Telegram", "discord": "Discord", "whatsapp": "WhatsApp"}
 LIFETIME = 900
 MAX_BYTES = 1800
 
@@ -24,7 +24,9 @@ def routes(home, endpoints):
     source = (
         "owner-panel"
         if home == "owner-panel"
-        else next((session for scope, session in endpoints.values() if scope.key == home), None)
+        else next(
+            (session for scope, session in endpoints.values() if scope.work_key == home), None
+        )
     )
     if not source:
         return {}
@@ -34,7 +36,7 @@ def routes(home, endpoints):
             f"{NAMES[name]} private chat for account {scope.owner}",
         )
         for name, (scope, session) in endpoints.items()
-        if scope.key != home
+        if scope.work_key and scope.work_key != home
     }
 
 

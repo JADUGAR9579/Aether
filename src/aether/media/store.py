@@ -33,7 +33,14 @@ from typing import Any
 from ..config import MediaConfig
 from ..memory.crypto import Cipher, CryptoError
 from ..memory.storage import PROTECTED_MEDIA
-from ..scope import eligible, in_model_context, owner_source, require_access, scope_key
+from ..scope import (
+    eligible,
+    in_model_context,
+    owner_source,
+    require_access,
+    scope_key,
+    upload_scope,
+)
 
 log = logging.getLogger("aether.media")
 
@@ -56,7 +63,18 @@ def sniff_media_type(data: bytes) -> str:
         return "image/gif"
     if data[:4] == _WEBP and data[8:12] == b"WEBP":
         return "image/webp"
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "audio/wav"
+    if data[:4] == b"fLaC":
+        return "audio/flac"
     if data[4:8] == b"ftyp":
+        brand = data[8:12]
+        if brand in (b"M4A ", b"M4B "):
+            return "audio/mp4"
+        if brand in (b"heic", b"heix", b"hevc", b"hevx"):
+            return "image/heic"
+        if brand in (b"avif", b"avis"):
+            return "image/avif"
         return "video/mp4"
     if data[:4] == b"\x1a\x45\xdf\xa3":
         return "video/webm"
@@ -323,6 +341,11 @@ class MediaStore:
 
     @staticmethod
     def _visible(meta):
+        # Owner uploads follow enrollment, not a rotating socket lease. Do
+        # not change the scope of edits, generated files or contact media.
+        if meta.get("origin") == "whatsapp_upload":
+            with upload_scope():
+                return bool(meta.get("scope")) and eligible(meta["scope"])
         return eligible(
             meta.get("scope"),
             owner_wide=not in_model_context() or owner_source(meta.get("origin") or "local"),

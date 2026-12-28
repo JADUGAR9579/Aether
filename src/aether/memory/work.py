@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from ..origin import OriginKind, current_origin
-from ..scope import AccessChanged, in_model_context, require_access, scope_key
+from ..scope import AccessChanged, in_model_context, require_access, work_key
 from . import delegation, handoffs, methods, outputs
 from .access import revision
 from .focus import Focus
@@ -112,7 +112,7 @@ class WorkChange(BaseModel):
     version: int = Field(default=0, ge=0, le=8)
     draft: Annotated[str, StringConstraints(strip_whitespace=False, max_length=8192)] = ""
     review: str = Field(default="", pattern="^[0-9a-f]{64}$|^$")
-    endpoint: Literal["telegram", "discord", ""] = ""
+    endpoint: Literal["telegram", "discord", "whatsapp", ""] = ""
     destination: Literal["owner-panel", ""] = ""
 
     required_text: str = Field(default="", max_length=120)
@@ -229,7 +229,7 @@ class WorkStore:
         changes, completion transitions or second copy of the receipt.
         """
         key, expected = read.work_revision
-        home = scope_key()
+        home = work_key()
         rev, prefs = await self.access.read(conn)
         if (
             not self.enabled
@@ -237,7 +237,7 @@ class WorkStore:
             or rev != revision()
             or not prefs.allows("local")
             or not home
-            or home != read.message.scope.key
+            or home != read.message.scope.work_key
             or current_origin().kind != OriginKind.OWNER_MESSAGE
             or read.message.message_id not in current_origin().reference.get("message_ids", ())
         ):
@@ -313,7 +313,7 @@ class WorkStore:
 
     async def inspect(self, *, home=None, key=None, cursor=None, limit=20, expected=None):
         await require_access()
-        if in_model_context() and (not home or home != scope_key()):
+        if in_model_context() and (not home or home != work_key()):
             raise AccessChanged
         async with self.access.pool.acquire() as conn, conn.transaction():
             rev, prefs = await self.access.read(conn)
@@ -392,7 +392,7 @@ class WorkStore:
         await require_access()
         action = edit.action
         if in_model_context() and (
-            not home or home != scope_key() or not current_origin().private_change_requested
+            not home or home != work_key() or not current_origin().private_change_requested
         ):
             raise AccessChanged
         if home is not None and (

@@ -654,6 +654,9 @@ class SurfaceFanout:
                 return {}
             if scope := self.endpoint(connector):
                 session = getattr(connector, "handoff_session", "")
+                if scope.surface == "whatsapp" and scope.work_key:
+                    # Session-bound review links and checks expire on reconnect.
+                    session = scope.key
                 if session:
                     endpoints[connector.name] = (scope, f"{self._handoff_epoch}:{session}")
         return endpoints
@@ -2127,14 +2130,14 @@ class AgentLoop:
                                 unavailable="",
                             )
                 if self._focus and self._work and self._work.enabled:
-                    state = await self._focus.get(scope_key())
+                    state = await self._focus.get(message.scope.work_key)
                     if state and any(a["reply"] == message.reply_to_id for a in state.anchors):
                         return replace(message, unavailable="")
             except Exception:
                 log.warning("Could not verify the quoted exchange.")
         if message.preview_only:
             saved = await select_uploads(self._events, message, missing=True)
-            if saved.evidence:
+            if saved.prompt:
                 return replace(
                     message,
                     unavailable="",
@@ -2161,7 +2164,7 @@ class AgentLoop:
             return message
         if missing == "file" and message.reply_to_id and not message.reply_file:
             saved = await select_uploads(self._events, message, missing=True)
-            if saved.evidence:
+            if saved.prompt:
                 contents = saved.prompt
                 return replace(
                     message, unavailable="", reply_file_context=f"Saved file:\n{contents}"
@@ -3654,7 +3657,7 @@ class AgentLoop:
             and preferences.allows("local")
             and self._config.continuity_ceiling in ("local", "learning", "handoff", "delegation")
             and not bound.forwarded
-            and bound.surface != "whatsapp"
+            and bound.scope.work_key
         )
         if read and not local:
             return False
@@ -3671,7 +3674,7 @@ class AgentLoop:
             read = ScopedRead(
                 bound,
                 self._work,
-                self._transcript,
+                None if bound.whatsapp else self._transcript,
                 self._query_pipeline if self._config.memory.query_pipeline else None,
                 self._permitted_reference,
                 self._config.memory.pack_token_budget * 4,
@@ -3750,7 +3753,7 @@ class AgentLoop:
         read = current_read()
         if read and resume is None:
             try:
-                if state := await self._focus.get(scope_key()):
+                if state := await self._focus.get(messages[0].scope.work_key):
                     read.focus = state
             except Exception:
                 log.warning("Could not verify work selection.")
@@ -3856,6 +3859,9 @@ class AgentLoop:
                 if read:
                     read.conversation = conversation
                     read.local_only = local_only
+                    read.file_context = bool(
+                        saved_file or message.reply_file_context or conversation.files
+                    )
                 if local_only:
                     keys = conversation.keys
                     exchanges = [t for t in exchanges if t.request_id in keys]
@@ -3967,7 +3973,7 @@ class AgentLoop:
                 # Do not append the independent event dump, attention fallback or
                 # transcript on top of the scoped allocator.
                 ctx = replace(ctx, events=[], notes=[], today_memorable=0)
-                if self._workspace:
+                if self._workspace and not read.file_context:
                     read.include_workspace(await self._workspace.context_block())
                 context_cost = len(self._format_context(ctx)) + sum(
                     len(line) + 1 for line in delivery_lines
@@ -3983,6 +3989,7 @@ class AgentLoop:
                     owner_addresses=self._owner_addresses,
                 )
                 recalled = pipeline_result.packed.trace
+                background_sources.update(hit["source"] for hit in recalled if hit.get("source"))
                 recall_lines = [pipeline_result.block]
             elif local_only:
                 pass  # Already have the selected source. Tools remain available for missing details.
@@ -4030,7 +4037,9 @@ class AgentLoop:
                 for part in (context_block, delivery_block, past_chat, "\n".join(recall_lines))
                 if part
             )
-            if not read and (older := conversation.compact()):
+            if (not read or private_chat or read.file_context) and (
+                older := conversation.compact()
+            ):
                 head = (head + "\n" + older).strip()
             if head:
                 history.append(Message.user(f"[working context]\n{head}"))
@@ -4105,7 +4114,7 @@ class AgentLoop:
             # Trim pinned context and triggers first. The soft budget may
             # expand by one short exchange, never drop half of a follow-up.
             history = _window_history(history, keep_head=1 if head else 0)
-            if messages and not read:
+            if messages and (not read or private_chat or read.file_context):
                 # App observations go before the conversation, never between
                 # an answer and the owner's follow-up.
                 dialogue_at = len(history) - 1
@@ -4188,11 +4197,17 @@ class AgentLoop:
         outcome: Any = None
         # Tool visibility is derived, never matched against prose. The core
         # tools ship with their schemas every turn; the prompt index names
-        # everything else; `loaded` grows only through tools__load (or a
-        # resumed attempt's own calls). The executor re-checks the same set,
+        # everything else; load on request, resume or an active file.
+        # The executor re-checks the same set,
         # so hiding a tool is not a security boundary — it is the shape of
         # the prompt.
         loaded: dict[str, str] = {}
+        # An active file is already selected. Offer inspection directly, but
+        # still use normal provider limits, policy, provenance and execution.
+        file_context = bool(messages and (saved_file or messages[0].reply_file_context))
+        if file_context and self._tools.available("media.view"):
+            viewer = self._tools.resolve("media.view")
+            loaded[viewer.spec.id] = viewer.spec.definition_digest
         if resume is not None:
             for entry in calls:
                 loaded.update(entry.get("loaded_definitions", {}))
@@ -4293,7 +4308,10 @@ class AgentLoop:
         )
         scoped_version = None
         conversation_first = (
-            private_chat and bool(private_quote or exchanges or past_chat) and not resume
+            private_chat
+            and bool(private_quote or exchanges or past_chat)
+            and not resume
+            and "media.view" not in loaded
         )
 
         def check_recall():
@@ -4588,6 +4606,14 @@ class AgentLoop:
                 cursor=cursors.get(call.id),
                 refresh=call.id in refreshes,
             )
+            if tool.spec.id == "media.view":
+                note = (
+                    "Checked the original file for more detail."
+                    if result.outcome and result.outcome.observations
+                    else "Could not verify details from the original file."
+                )
+                if note not in trace.get("sources", ""):
+                    trace["sources"] = (trace.get("sources", "") + " " + note).strip()
             if (
                 private_chat
                 and tool.spec.id == "memory.search"
@@ -4748,6 +4774,19 @@ class AgentLoop:
                 )
             else:
                 guidance += " Saved conversations with you are unavailable here."
+        if file_context:
+            guidance += (
+                "\nStay with the selected file, including when the owner clarifies who or what they mean. "
+                "Use the summary for an overview or identification; no replay is needed for that. "
+                "Do not substitute messages, search results or another file. For a specific speaker's "
+                "words, a last statement, timestamp or close visual detail, check the original with media__view "
+                "when available, even if the initial summary suggested an answer. Use it directly, not tools__load. "
+                "For these owner uploads omit event_id. Use only a supplied media ID, never a number "
+                "inside a filename, caption or description. If multiple match, clarify. Include the earlier "
+                "question and latest clarification in the inspection question. Use the file's own media ID. "
+                "Do not guess at speaker identity, words, or timing. Thumbnails and sampled frames "
+                "cannot establish speech. If inspection is inconclusive, say what could not be verified."
+            )
         if files.focus:
             guidance += (
                 "\nThe user is following up on a table. The field 'latest row selection' "
@@ -4955,7 +4994,7 @@ class AgentLoop:
                         if messages[0].reply_file_context and messages[0].reply_to_id
                         else ()
                         if conversation.comparison
-                        else files.refs
+                        else files.refs or conversation.files
                     )
                     try:
                         refs = await self._surfaces.send_to_user(
@@ -7229,7 +7268,12 @@ class AgentLoop:
             context["file_digest"] = hashlib.sha256(record.data).hexdigest()
             fields["filename"] = record.filename
             if tool.spec.id == "media.view":
-                fields["destination"] = self._config.llm.image_model or "Configured image model"
+                role = record.media_type.partition("/")[0]
+                fields["destination"] = (
+                    f"Configured {role} processor"
+                    if role in ("video", "audio", "image")
+                    else "Document reader"
+                )
             if tool.spec.id == "media.share":
                 destinations = _reply_surfaces(origin)
                 if (

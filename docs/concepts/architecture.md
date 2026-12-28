@@ -85,8 +85,8 @@ protection and the existing receipt checks. A read that needs approval still
 requires a single-use review, not a write receipt. Passive planning also requires
 an explicit manifest declaration and the worker's existing restrictions.
 
-The encrypted temporary-source store is **disabled for collection**. No setting
-can opt in yet. Offline checks exercise references to versioned workspace files
+With ongoing work enabled, the encrypted temporary-source store can keep
+references to versioned workspace files
 and whole paragraphs from explicitly public, direct HTTPS plain-text responses.
 A reference does not copy the file. A web excerpt is historical, not proof of
 current state. Excerpts are limited to 4 KiB each and labelled when incomplete.
@@ -94,16 +94,15 @@ Copies expire within 24 hours, with limits of three per exchange, 16 per source,
 64 per conversation and 512 per installation. Sealed bodies and exchange links
 share a 2 MiB limit or the configured storage quota if smaller. Memory & Context
 can inspect or remove a temporary copy without deleting the original. Changes to
-the workspace file remove its references. Automatic cross-turn search of these
-copies remains disabled in this build.
+the workspace file remove its references. A later turn may reuse eligible
+material in the same scope. A WhatsApp reconnect ends temporary source access.
 
-The offline continuity checks exercise a shared reader for chat and permitted
-memory searches. It checks the selected objective, a verified reply, compatible
+Ongoing work uses a shared reader for chat and permitted memory searches. It checks the selected objective, a verified reply, compatible
 active work and recent exchanges before ranking older material in the same
 conversation. The search window covers up to 64 transcript rows; earlier owner
 requests can supply context, but assistant replies are not evidence. A missing
 or disabled query pipeline narrows the search rather than widening the audience.
-WhatsApp continues to use its separate private path.
+WhatsApp uses the shared work reader but retains its own private dialogue window.
 
 Workspace context, objective details, earlier requests, facts and passages share
 the configured retrieval budget. Search results still have the usual per-turn
@@ -116,27 +115,24 @@ which operations need approval.
 
 #### Continuity controls and tested limits
 
-**Availability:** The deployment limit is off in this build. Existing memory,
-profile, reminders and scheduling controls still apply. New ongoing work is
-restricted to offline evaluation pending blind human review. There is no
-supported configuration override to unlock it. See [memory choices](../reference/configuration.md#memory-choices-and-recovery)
-for upgrade and recovery instructions.
-
-The following matrix distinguishes existing features from offline checks.
-The latter use disposable Postgres, synthetic sources and model doubles.
-Each wider choice needs a separate owner decision in Memory & Context.
+**Availability:** The default deployment ceiling permits all four levels.
+Ongoing work starts off. The owner enables each additional level in **Memory &
+Context**. Lowering the ceiling withdraws higher levels at restart. See
+[memory choices](../reference/configuration.md#memory-choices-and-recovery)
+for upgrade and recovery instructions. The checks below use disposable
+PostgreSQL, synthetic sources and model doubles, not a human quality review.
 No choice approves a tool, adds a linked account or increases a budget.
 
 | Capability | Control and limit | Regression test |
 | --- | --- | --- |
 | Existing private text | Select Private chat before sending on Telegram or Discord. Turn it off to resume normal chat. | `test_private_mode_before_commands_attachments_and_timeout` |
 | Existing corrections | Review a claim in Memory & Context; edit or remove its standing profile entry. A local exception is not a standing change. | `test_owner_correction_reaches_next_turn_without_relearning_exception` |
-| Offline: ongoing work | Turn off ongoing work to stop scoped continuity. Forget individual temporary sources in Memory & Context. Web passages expire within 24 hours; up to 4 KiB each, three per exchange, 64 per chat, 512 total or 2 MiB, whichever binds first. | `test_recover_omitted_passage_without_project` |
-| Offline: versions | Review, select or remove versions in Tasks. Up to eight outputs with eight versions each; text drafts up to 8 KiB. Export is a separate, single-use review. | `test_review_binds_content_version_destination_and_consumes_once` |
-| Offline: methods | Review or remove in Tasks. Reduce to ongoing work to stop learning. Only eligible new thread messages feed automatic digests. | `test_owner_review_is_sealed_bounded_and_reversible` |
-| Offline: handoff | Revoke in Tasks or reduce to methods. One verified private destination, 15 minutes, at most 1,800 bytes of objective and optional text. No transcript or authority transfer. | `test_verified_handoff_is_transient_and_returns_to_original_work` |
-| Offline: draft checks | Start or stop in Tasks. One to three local checks on one reviewed version, lasting at most 72 hours. No general autonomous execution. | `test_owner_control_wins_over_worker_checkpoint` |
-| Offline: attention | Review privately in Tasks. Briefs and interruptions require separate choices. Mute, snooze or stop review. Reduce to handoff to withdraw all new background work. | `test_withdrawing_delegation_stops_checks_and_notices_until_new_review` |
+| ongoing work | Turn off ongoing work to stop scoped continuity. Forget individual temporary sources in Memory & Context. Web passages expire within 24 hours; up to 4 KiB each, three per exchange, 64 per chat, 512 total or 2 MiB, whichever binds first. | `test_recover_omitted_passage_without_project` |
+| versions | Review, select or remove versions in Tasks. Up to eight outputs with eight versions each; text drafts up to 8 KiB. Export is a separate, single-use review. | `test_review_binds_content_version_destination_and_consumes_once` |
+| methods | Review or remove in Tasks. Reduce to ongoing work to stop learning. Only eligible new thread messages feed automatic digests. | `test_owner_review_is_sealed_bounded_and_reversible` |
+| handoff | Revoke in Tasks or reduce to methods. One verified private destination, 15 minutes, at most 1,800 bytes of objective and optional text. No transcript or authority transfer. | `test_verified_handoff_is_transient_and_returns_to_original_work` |
+| draft checks | Start or stop in Tasks. One to three local checks on one reviewed version, lasting at most 72 hours. No general autonomous execution. | `test_owner_control_wins_over_worker_checkpoint` |
+| attention | Review privately in Tasks. Briefs and interruptions require separate choices. Mute, snooze or stop review. Reduce to handoff to withdraw all new background work. | `test_withdrawing_delegation_stops_checks_and_notices_until_new_review` |
 
 On Linux x86-64 with Python 3.14, the fixed offline replay matched 78 of
 94 scenarios (22 of 26 held out), versus 68 of 94 on the frozen baseline.
@@ -154,13 +150,13 @@ regression observations, not evidence of answer quality or live performance.
 
 Searchable means an authorized search can use the existing record. A reference
 points to a separately controlled record; a live check needs the original source.
-These are upper bounds, not permission to collect. New objective links, temporary
-sources and automatic continuity are still restricted to offline checks.
+These are upper bounds, not permission to collect. Objective links, temporary
+sources and ongoing work require the relevant owner choices.
 
 | Source | Supported use and limits |
 | --- | --- |
 | Telegram and Discord | Searchable scoped owner requests. Delivered replies can anchor a follow-up, not prove a claim. Private interactions, unbound history and forwarded instructions are excluded from new work recording. |
-| WhatsApp | Separate private search under the current link and chat permissions. No generic transcript, excerpt or objective capture. |
+| WhatsApp | Private owner search under the current link and permissions. Opted-in work follows the verified enrollment. Handoffs and temporary sources are session-bound. No general import of private dialogue into work. |
 | Owner notes, facts, commitments, summaries and saved objectives | Searchable within their existing permissions. Objectives reference promises, jobs, approvals and files; a summary is not independent proof. |
 | Workspace files | Searchable; an exact version can be referenced until edited or removed. No second file copy. |
 | Connected mail, calendars, documents, feeds and other indexed events | Searchable where already imported and allowed. Current state needs a live check. Unindexed connector responses, remote tools and searches are live only. |
@@ -170,7 +166,7 @@ sources and automatic continuity are still restricted to offline checks.
 | Settings, available tools, account permissions and volatile values | Live only for current answers and actions. Secrets are excluded. |
 | Alerts, reminders, scheduled and background runs, approvals, actions and deliveries | Check the authoritative status or receipt. No replay from trace text, model notes, tool arguments or temporary page cursors. |
 
-For a selected objective the offline reader keeps up to 16 recent operation
+For a selected objective the scoped reader keeps up to 16 recent operation
 references. It checks decisions and receipts together when reopening work,
 including after a restart. Missing or expired records cannot confirm success.
 An action can succeed even if the answer never arrives. An unanswered question
@@ -178,7 +174,7 @@ is not consent, and a receipt never finishes the objective by itself. An
 interrupted write without confirmation needs review, not an automatic resend.
 Forgetting the objective removes the links, not the execution records.
 
-In these checks, reply **Why did you use this?** to a recent answer or open
+Reply **Why did you use this?** to a recent answer or open
 its decision trace to see which sources were included and why. This describes
 available context, not private reasoning. Use Memory & Context to remove a
 temporary source. A failed scoped answer is not resent from a saved copy that
@@ -197,16 +193,14 @@ provider call. It works independently of vector search. The packaged
 `focus_words.LICENSE` credits the source; `scripts/build_focus_words.py`
 reproduces the table. Without it, exact matching remains available.
 
-**Saved objectives are disabled for collection and use in this build.**
-There is no opt-in setting yet. Startup creates an empty encrypted store;
-ordinary questions never create objectives. Offline checks use the Tasks
-panel and direct owner chat changes. The panel is the owner's management view;
+**Saved objectives** require ongoing work. Ordinary questions do not create
+objectives. Use Tasks or request a change in the original private chat. The panel is the owner's management view;
 a chat can only inspect its own work. A revision conflict requires a fresh
 review. The sealed working set holds up to five recent objectives and eight
 reply references per conversation. Automatic selection expires after a day;
 an older reply must still match a delivered reference and an eligible item.
 
-In offline checks, a matching project name can switch away from a previous
+A matching project name can switch away from a previous
 selection. A verified reply stays with its original work. A comparison can
 include up to three matching active or waiting objectives from the same
 conversation, with up to four recent linked owner messages from the last
@@ -226,7 +220,7 @@ clears temporary context and stops pending reply retries; separate messages,
 linked records, approvals, receipts and backups may remain. The authenticated
 panel can inspect, cancel and forget existing work even with collection off.
 
-**Output review is also disabled in this build.** In offline trials, Tasks
+**Output review** is part of ongoing work. Tasks
 keeps up to eight named outputs per objective and eight versions per output.
 An original text draft (up to 8 KiB of UTF-8) lives inside the encrypted work
 record. On a panel objective the owner may instead reference an accessible
@@ -250,17 +244,18 @@ sources, separate approvals, backups or downloaded copies. Forgetting the
 objective also removes its outputs. Removing outputs remains available while
 collection is off.
 
-**Private handoffs are disabled in this build.** In offline trials, open an
+**Private handoffs** require the handoff choice or higher. Open an
 active or waiting objective in Tasks and choose **Prepare handoff**. Start a
 private conversation on each enrolled chat first. Choose another verified
 owner chat, review the objective alone or with one selected text draft (1,800
 UTF-8 bytes total), and allow access for 15 minutes. Only include original
 text you intend to share. A pending revision request blocks sharing that draft.
 Titles, other versions, progress, chat history, imported messages, files, job
-results, approvals and tools are not included. WhatsApp is not eligible.
+results, approvals and tools are not included.
 
 Copy the reference over a secure connection and paste it in the chosen private
-Telegram or Discord chat. Nothing is pushed to other chats. The reference
+Telegram, Discord or WhatsApp chat. In WhatsApp Message yourself, prefix the
+reference with `/a ` as for other requests. Nothing is pushed to other chats. The reference
 alone displays the reviewed text without a model call. Append a question to
 ask the current model for a suggestion. Use the reference each time, without
 quoting, forwarding or attaching files. This does not move conversation focus,
@@ -471,7 +466,8 @@ window favors the latest three exchanges and a fourth selected by topic overlap,
 breaking ties by recency. It drops whole older exchanges to fit the prompt.
 Reconnecting, permission changes and history invalidation clear the window.
 
-When a WhatsApp turn has a quote or prior conversation, the first offer lets
+When a WhatsApp turn has a quote or prior conversation but no active file
+inspection tool, the first offer lets
 the model answer, clarify or request the full tools. The last option starts a
 normal proposal round with the same history, preferences and time. A routing
 proposal cannot run an action. Both calls count toward usage and share the
@@ -518,9 +514,13 @@ setting it `false` falls back to the previous vector-only recall.
    scans the sealed rows.
 3. **Fuse and select** (`retrieve.py`). Runs the lists in parallel and fuses them with
    reciprocal rank fusion (k 60) plus the recency, entity, urgency, and salience weights
-   from `memory.*`. It selects with MMR (lambda 0.7), keeps at most three chunks per
-   event, expands neighbour chunks, and gates on a minimum normalized score plus an
-   entity, query-term, or vector match. Nothing clearing the gate returns an explicit
+   from `memory.*`. It gates on a minimum normalized score plus an entity,
+   query-term, or vector match. With `memory.query_rerank` on, a scoring model
+   can reorder close results after gating. Ranking has at most six seconds,
+   less when scoped recall needs time to finish. Timeouts, invalid rankings
+   and missing models leave the original order intact. The new
+   order supplies relevance scores for MMR (lambda 0.7), followed by a per-event
+   cap and neighbour expansion. Nothing clearing the gate returns an explicit
    "no relevant memory" block the model must say out loud.
 4. **Verify** (`verify.py`). Checks the finished reply: cited ids must exist in the pack,
    quoted text must appear in the cited chunk, and dates and numbers are checked. One
@@ -703,8 +703,7 @@ summaries. Forgetting just a summary suppresses regeneration for that period.
 Recent thread summaries and their source labels appear in **Memory & Context**.
 Use the original records for exact values, not a summary.
 
-**Learning from saved work is not enabled in this build.** The restricted
-implementation keeps up to eight distinct confirmed results per objective,
+**Learning from saved work** requires the learning choice or higher. It keeps up to eight distinct confirmed results per objective,
 linked to their original work revisions. Two within 30 days can suggest a
 checklist in **Tasks**. Drafts are calculated on demand, not stored separately.
 Dismissal mutes the suggestion for that objective. Redirecting it clears the
@@ -726,11 +725,24 @@ approval records or execution history.
 with least-recently-used eviction. It also runs image generation, fixed-operation video
 editing, frame extraction, and Groq transcription.
 
+A quoted or selected upload takes precedence over automatic work and app recall.
+The reasoning model sees the type, source reference, caption and a bounded
+excerpt. Video intake asks for a short overview rather than a transcript.
+For detail, the authorized inspection tool can reopen the original with a
+specific question. Speech questions can use a separate audio track extracted
+in the configured sandbox under the media job budget. No track or no clear
+words is not a quote. If the independent check cannot run, the video model may
+still inspect the original. Sampled frames provide no speech evidence. A
+successful inspection supplies evidence to the answer checker for that turn;
+it does not turn a model observation into an owner-confirmed fact.
+
 ### Background work
 
 `src/aether/proactive/` detects opportunities, claims them, budgets tokens and sandbox
 time, runs skills, stores results, and records verdicts. `src/aether/skills/` holds the
-three shipped skills: **follow-ups**, **research**, and **media**.
+discovery skills for follow-ups, research, media and preparation. The separate
+draft review skill checks only approved versions. The worker is on by default;
+pauses, quiet hours, budgets, source permissions and approvals still apply.
 
 Private follow-ups use the existing enrichment reading, not a search for
 first-person phrases. A promise must be supported by the new words in sent
@@ -778,8 +790,8 @@ batch queue. Routing is code; the model is not consulted.
 
 #### Delegated draft checks
 
-**Disabled in this build.** In offline trials, open an active objective in
-Tasks and choose **Plan draft checks**. Pick one selected text draft and
+With delegation enabled and `draft_review` in the worker's skills, open an
+active objective in Tasks and choose **Plan draft checks**. Pick one selected text draft and
 version, set a time limit of 1–72 hours, and choose one to three requirements:
 include an exact phrase, exclude an exact phrase, or stay within a word count.
 Phrases are case-sensitive, trimmed at the edges, and counted without overlap.
@@ -812,7 +824,7 @@ Passing checks never completes the objective or authorizes a download.
 
 #### Private work review
 
-**Disabled in this build.** Offline trials require the delegation ceiling,
+Private review requires the delegation choice,
 active memory permissions and the background worker. **Start private review**
 in Tasks shows a queue without sending anything. Refresh to see current
 changes. It covers the 32 most recently updated active or waiting objectives

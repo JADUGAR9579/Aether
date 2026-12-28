@@ -849,7 +849,7 @@ class EvidenceStore:
             or not passage.eligible(spec.behavior, outcome)
             or origin.kind != OriginKind.OWNER_MESSAGE
             or not scope
-            or scope.surface == "whatsapp"
+            or not scope.work_key
             or not ids
             or not revision()
             or quota <= 0
@@ -964,7 +964,7 @@ class EvidenceStore:
         from ..tools.model import digest
 
         scope = current_scope()
-        if not scope or scope.surface == "whatsapp" or not revision() or not definitions:
+        if not scope or not scope.work_key or not revision() or not definitions:
             return []
         await require_access()
         rev, prefs = await self.access.read()

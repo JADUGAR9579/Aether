@@ -116,6 +116,7 @@ class QueryPipeline:
         include_commitments: bool = False,
         budget_chars: int | None = None,
         fact_chars: int | None = None,
+        rerank_deadline: float | None = None,
     ) -> PipelineResult:
         """The whole query half of section 5 for one question."""
         now = now or datetime.now(UTC)
@@ -172,6 +173,7 @@ class QueryPipeline:
             topic=topic,
             budget_chars=budget_chars,
             fact_chars=fact_chars,
+            rerank_deadline=rerank_deadline,
             now=now,
             exclude_event_ids=exclude_event_ids,
             owner_addresses=owner_addresses,

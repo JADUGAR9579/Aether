@@ -1146,3 +1146,173 @@ async def test_media_followup_keeps_actual_type_not_old_interview_email(chat, ki
     assert wa.sync.dialogue[-1].subject == "question"
     assert wa.sync.dialogue[-1].file_refs == ("robot",)
     assert len(vision.calls) == 1
+
+
+@pytest.mark.parametrize("chat", [True], indirect=True)
+@pytest.mark.parametrize("work_enabled", [False, True])
+async def test_video_clarification_replay_and_return_after_reconnect(chat, db, work_enabled):
+    from uuid import uuid4
+
+    from test_native_tools import NativeKit
+    from test_query_pipeline_loop import _pipeline
+    from test_work import start
+
+    from aether.llm.types import ToolCall, VideoBlock
+    from aether.memory.access import at_revision
+    from aether.scope import use_scope
+
+    wa, bridge, kit, _ = chat
+    loop = kit.loop
+    loop._surfaces.messaging = wa.config.messaging
+    if work_enabled:
+        from aether.memory.access import LEGACY
+        from aether.memory.storage import MemoryAccess
+        from aether.memory.work import WorkStore
+
+        loop.memory_access = MemoryAccess(db, wa.store.cipher)
+        async with loop.memory_access.change(LEGACY.model_copy(update={"continuity": "local"})):
+            pass
+        loop._work = WorkStore(loop.memory_access, enabled=True)
+        loop._focus = loop._work.focus
+        with at_revision(1):
+            await loop._work.change(
+                uuid4(), start("Harbour"), home=loop._surfaces.endpoint(wa).work_key
+            )
+    loop._events, loop._media = wa.sync.events, wa.sync.media
+    loop._query_pipeline = _pipeline((1, 1, "SWASTIK newsletter about students and a robot"))
+    bridge.data = b"....ftypisom" + b"original"
+    vision = FakeProvider(
+        [
+            Turn(
+                text='{"description":"A student shows a robot at the fair", "speech_status":"audible"}'
+            ),
+            Turn(text="The boy says Ready now at 00:03."),
+        ]
+    )
+    models = FakeRegistry(vision)
+    loop._attachments = AttachmentProcessor(models, loop._events, media=loop._media)
+    tools = NativeKit(
+        events=loop._events,
+        media=loop._media,
+        providers=models,
+        surfaces=loop._surfaces,
+        work=loop._work,
+    )
+    loop._tools = tools.registry
+    answers = FakeProvider([])
+    loop._providers = FakeRegistry(answers)
+
+    async def ask(key, text, reply, **kwargs):
+        answers.turns.append(Turn(text=reply))
+        await wa.sync.receive(wa.access, incoming(wa, key, "/a " + text, **kwargs))
+        await loop._tick()
+        return "\n".join(m.text for m in answers.calls[-1][1])
+
+    first = await ask(
+        "q",
+        "can u check this out",
+        "A robot demonstration.",
+        reply_id="clip",
+        reply_author=wa.identity.owner,
+        quote={"file": file(bridge.data)},
+    )
+    mid = await loop._media._pool.fetchval("SELECT id FROM media_blobs")
+    assert "Harbour" not in first
+    assert f"media id {mid}" in first
+    assert "not a transcript" in vision.calls[0][0]
+    for key, text in [
+        ("follow", "his last statement?"),
+        ("clarify", "the boy in video"),
+        ("related", "related robot?"),
+        ("again", "do we had any video of robot and students"),
+    ]:
+        if key == "clarify":
+            answers.turns.append(
+                Turn(
+                    tool_calls=[
+                        ToolCall(
+                            "check",
+                            "media__view",
+                            {
+                                "media_id": mid,
+                                "question": "What did the boy say last?",
+                                "_plain": "Checking the speaker.",
+                            },
+                        )
+                    ]
+                )
+            )
+        context = await ask(key, text, "Which speaker?" if key == "follow" else "Ready now.")
+        assert "Harbour" not in context
+        assert "robot at the fair" in context and "SWASTIK" not in context
+        assert wa.sync.dialogue[-1].file_refs == ("clip",)
+        assert wa.sync.dialogue[-1].subject == "q"
+    assert "his last statement?" in context
+    assert len(vision.calls) == 2
+    assert "boy" in vision.calls[1][1][0].text
+    block = next(b for b in vision.calls[1][1][0].blocks if isinstance(b, VideoBlock))
+    assert base64.b64decode(block.data_b64) == bridge.data
+    changed = await ask("new", "do we had any discussion of ind vs sri", "A match.")
+    assert "robot at the fair" not in changed
+    returned = await ask("return", "about any robot and students video?", "A robot.")
+    assert "robot at the fair" in returned and "SWASTIK" not in returned
+    before = loop._surfaces.handoff_endpoints()["whatsapp"]
+    await wa.stop()
+    await wa.resume_link()
+    after = loop._surfaces.handoff_endpoints()["whatsapp"]
+    assert before[0].work_key and before[0].work_key == after[0].work_key
+    assert before[1] != after[1]
+    if work_enabled:
+        work = await ask("project", "Where did we leave Harbour?", "Review Harbour.")
+        assert "Review Harbour" in work and "robot at the fair" not in work
+    await wa.sync.receive(wa.access, incoming(wa, "return-file", "/a send me the original"))
+    origin = loop._message_origin(loop._queue.get_nowait())
+
+    with (
+        use_scope(loop._surfaces.endpoint(wa)),
+        use_origin(origin),
+        at_revision(1 if work_enabled else None),
+    ):
+        found = await tools.run("find_media", {"match": "robot fair", "kind": "video"})
+        assert f"media id {mid}" in found
+        result = await tools.run("share_media", {"media_id": mid, "text": "Here it is."})
+    assert bridge.data_file == bridge.data, result
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_reviewed_whatsapp_handoff_expires_on_reconnect(chat, db):
+    from uuid import uuid4
+
+    from test_work import change, start
+
+    from aether.memory.access import LEGACY
+    from aether.memory.storage import MemoryAccess
+    from aether.memory.work import WorkStore
+
+    wa, bridge, kit, _ = chat
+    loop = kit.loop
+    loop._surfaces.messaging = wa.config.messaging
+    loop.memory_access = MemoryAccess(db, wa.store.cipher)
+    async with loop.memory_access.change(LEGACY.model_copy(update={"continuity": "handoff"})):
+        pass
+    store = loop._work = WorkStore(
+        loop.memory_access, enabled=True, endpoints=loop._surfaces.handoff_endpoints
+    )
+    key = uuid4()
+    await store.change(key, start("Exhibition"))
+    preview = await store.change(key, change("preview_handoff", 1, endpoint="whatsapp"))
+    await store.change(key, change("handoff", 1, endpoint="whatsapp", review=preview["review"]))
+    command = (await store.inspect(key=key))["items"][0]["handoff"]["command"]
+    if wa.identity.owner == ACCOUNT:
+        command = "/a " + command
+
+    async def ask(mid):
+        await wa.sync.receive(wa.access, incoming(wa, mid, command))
+        await loop._tick()
+        assert not wa.sync.dialogue and not kit.connector.sent
+        return bridge.sent[-1].text
+
+    assert "Review Exhibition" in await ask("opened")
+    await wa.stop()
+    await wa.resume_link()
+    assert "unavailable" in await ask("expired")

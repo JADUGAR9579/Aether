@@ -1,10 +1,10 @@
-# Inspect a saved image or contact attachment.
+# Inspect an original image, video, audio clip or document for details or dialogue.
 id: media.view
 legacy: look_at_media
 risk: external
 decision: allow
 provenance: owner
 core: false
-summary: Inspect a saved image or contact attachment.
+summary: Inspect an original image, video, audio clip or document for details or dialogue.
 mode: live
 background: true

@@ -192,3 +192,45 @@ async def test_a_bad_runner_exception_is_not_swallowed() -> None:
     watcher = FrameWatcher(FakeRunner([RuntimeError("bug")]), FakeCounters(), MediaConfig())
     with pytest.raises(RuntimeError, match="bug"):
         await watcher.watch(b"clip", "video/mp4", "clip.mp4")
+
+
+async def test_audio_check_obeys_sandbox_budget_and_never_uses_partial_tracks():
+    from dataclasses import replace
+
+    runner = FakeRunner(
+        [
+            replace(_ok(), stdout="no audio track", artifacts={}),
+            replace(_ok(), artifacts={"speech.mp3": b"ID3words"}),
+            replace(_ok(), artifacts={"speech.mp3": b"ID3truncated"}, timed_out=True),
+        ]
+    )
+    watcher = FrameWatcher(runner, FakeCounters(), MediaConfig(max_sandbox_jobs_per_day=3))
+    assert await watcher.audio_track(b"video", "video/mp4") == b""
+    assert await watcher.audio_track(b"video", "video/mp4") == b"ID3words"
+    assert await watcher.audio_track(b"video", "video/mp4") is None
+    assert await watcher.audio_track(b"video", "video/mp4") is None
+    assert len(runner.specs) == 3
+    assert runner.specs[0].binary_files == {"input.mp4": b"video"}
+
+
+async def test_independent_audio_check_does_not_prime_the_model_or_invent_speech():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fakes import FakeProvider, FakeRegistry
+
+    from aether.connectors.attachments import AttachmentProcessor
+    from aether.llm.types import Turn
+    from aether.scope import AccessChanged
+
+    frames = SimpleNamespace(audio_track=AsyncMock(side_effect=[b"", b"ID3audio", AccessChanged]))
+    model = FakeProvider([Turn(text='{"speech":false}')])
+    processor = AttachmentProcessor(FakeRegistry(model), None, frames=frames)
+    clip = SimpleNamespace(data=b"video", media_type="video/mp4")
+    for _ in range(2):
+        text = await processor.inspect(clip, "Did the speaker say forty-seven?")
+        assert "No clear speech" in text and "forty-seven" not in text
+    with pytest.raises(AccessChanged):
+        await processor.inspect(clip, "His last statement?")
+    assert len(model.calls) == 1
+    assert "forty-seven" not in str(model.calls)

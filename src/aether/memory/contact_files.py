@@ -5,6 +5,8 @@ from dataclasses import replace
 from ..origin import OriginKind, current_origin
 from ..scope import current_scope, require_access
 from .access import revision
+from .lexical import tokenize
+from .uploads import media_excerpt
 
 
 def _text(event):
@@ -163,13 +165,13 @@ class ContactFiles:
                     mid = None
                 ref = f"media id {mid}, event id {e.id}" if mid else "Original unavailable"
                 hits.append(
-                    f"{ref}: {head}. Message: {message[:900]} {context} Contents: {detail[:1600]}"
+                    f"{ref}: {head}. Message: {message[:900]} {context} Contents: {media_excerpt(detail, set(tokenize(match)), 1600)}"
                 )
                 if len(hits) >= limit:
                     return hits
         return hits
 
-    async def _allowed(self, event_id, media_id):
+    async def allowed(self, event_id, media_id):
         return any(
             f.get("media_id") == media_id for e in await self._messages(event_id) for f in _files(e)
         )
@@ -185,7 +187,7 @@ class ContactFiles:
             for f in _files(e):
                 if f.get("media_id") == media_id:
                     record = await self.media.get(
-                        media_id, event_id=event_id, contact_check=self._allowed
+                        media_id, event_id=event_id, contact_check=self.allowed
                     )
                     if record:
                         return replace(record, filename=f.get("filename") or record.filename)

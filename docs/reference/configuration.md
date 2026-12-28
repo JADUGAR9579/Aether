@@ -246,8 +246,21 @@ saved” before you send a message. The choices are installation-wide, apply
 immediately and survive restart. If another session changed them, refresh
 before trying again. If the store cannot be read, Aether stops processing
 new chat rather than assuming permission. The top-level deployment setting
-`continuity_ceiling` accepts only `"off"` in this build. It grants no permission
-and does not turn off the existing memory system.
+`continuity_ceiling` limits the **Ongoing work** choices available to the owner.
+It defaults to `delegation`, but the saved choice starts at **Off**. A higher
+ceiling never grants consent. Select each level in order, waiting for “Memory
+choices saved” between changes. Each includes the ones above it:
+
+| Ceiling | What the owner can enable |
+| --- | --- |
+| `"off"` | No new ongoing work. Regular memory, file questions and worker settings are separate. |
+| `local` | Saved objectives and versions in Tasks, chat-specific focus, and eligible temporary sources. |
+| `learning` | Eligible thread digests and suggested reusable methods for review. |
+| `handoff` | A reviewed, expiring reference to selected work in another private chat. |
+| `delegation` | Separately approved checks on a draft and optional private work notices. |
+
+The settings below apply independently. Private chat or pausing a required
+memory choice suspends ongoing work.
 
 - **Private chat** sends just your current text to the reasoning model on
   Telegram or Discord. Commands are treated as text. There are no tools,
@@ -282,16 +295,18 @@ and does not turn off the existing memory system.
 
 Before upgrading, stop all instances, save an encrypted database backup and
 keep the matching current and previous keys separately. Record the application
-version and last applied migration. Start one compatible instance with
-`continuity_ceiling: "off"`. Startup applies forward migrations and checks
+version and last applied migration. Review the defaults below: to avoid new
+model calls or worker activity, explicitly set `memory.summaries`,
+`memory.query_rerank` and `proactive.enabled` to `false` before startup.
+Review overrides in Settings as well. Start one compatible instance.
+Startup applies forward migrations and checks
 saved choices. If interrupted, restart the same build; do not drop tables or
 reset the controls row. No migration assigns a chat to an old transcript,
 imports conversations or treats a previous memory edit as permission.
 
 The [support matrix](../concepts/architecture.md#continuity-controls-and-tested-limits)
-lists existing controls and offline-only capabilities. New choices are hidden
-while unavailable. In offline evaluation, Memory & Context offers one
-additional choice at a time. Lowering the deployment limit also lowers the
+lists controls and tested limits. Memory & Context offers one additional
+choice at a time, up to the configured ceiling. Lowering the deployment limit also lowers the
 saved choice at startup. Raising it again does not restore that permission.
 Changing the choice removes temporary sources and work notice settings,
 stops pending replies and invalidates old links and draft checks. Review any
@@ -322,7 +337,9 @@ in-flight action against its receipt before issuing a new request.
 | --- | --- | --- |
 | `query_pipeline` | `true` | The routed retrieval pipeline (route, lexical + structured + optional vector, fuse, gate, cite); `false` keeps the vector-only recall |
 | `enrichment` | `true` | Model classification at write time (urgency, deadlines, commitments, summary); the deterministic floor always runs. It also extracts candidate facts |
-| `summaries` | `false` | Opt-in model-written thread, daily and weekly summaries. At most 24 attempts per configured local day, including failed calls. Separate from proactive task limits |
+| `query_rerank` | `true` | With the query pipeline and a scoring model, send up to 30 relevant excerpts (480 characters each) for an extra ranking call only when more than 12 qualify and the top scores are close. Invalid or late results keep the original order. Restart after changing this setting. |
+| `rerank_margin` | `0.15` | Rerank only when the gap between the top two scores is below this fraction of the best score. |
+| `summaries` | `true` | Model-written thread, daily and weekly summaries when a scoring model is available. At most 24 attempts per configured local day, including failed calls. Separate from proactive task limits |
 | `summary_thread_messages` | `10` | New messages before a thread summary refreshes |
 | `core_facts_chars` | `1500` | Character budget for the always-on facts block |
 | `hot_events` | `2000` | Resident event index size; lower it on a small host |
@@ -474,13 +491,13 @@ import use a passphrase.
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `enabled` | `false` | The worker reads this live each cycle |
+| `enabled` | `true` | The worker reads this live each cycle. Explicit off settings and pauses still apply. |
 | `interval_minutes` | `30` | |
 | `max_tasks_per_day` | `3` | |
 | `max_tokens_per_day` | `100000` | |
 | `max_sandbox_minutes_per_day` | `20` | |
 | `notify_daily_cap` | `5` | Results delivered per day |
-| `skills` | `[followups, research, media, preparation]` | Unknown names are ignored |
+| `skills` | `[followups, research, media, preparation, draft_review]` | Draft review runs only on a separately reviewed plan, never by discovery. Unknown names are ignored |
 | `reminders_enabled` | `true` | Due reminders, then one overdue escalation (needs `memory.enrichment` to have extracted the commitment) |
 | `poll_jitter` | `0.15` | Share by which poll intervals are spread |
 
@@ -490,10 +507,10 @@ import use a passphrase.
    **Tasks → Ongoing responsibilities** for the list of private chats. There is no
    separate draft destination: **every** ready, enabled, bound owner chat
    (Telegram, Discord and WhatsApp) is a destination for new prepared work.
-   Disable any unwanted messaging surface before enabling Background work.
-2. Enable background work in Settings. If you maintain an explicit
-   `proactive.skills` list, include `preparation`. The default worker is off;
-   once enabled, Aether checks eligible incoming mail even with no ongoing
+   Disable any unwanted messaging surface before connecting mail.
+2. Check Background work in Settings. If you maintain an explicit
+   `proactive.skills` list, include `preparation`. The worker is on by default
+   and checks eligible incoming mail even with no ongoing
    responsibilities. Relevant content goes to your configured model. Routine mail
    drafts stay private; decisions can reach your connected owner chats. Turn
    off Background work to stop these checks. Keep Aether running.

@@ -88,6 +88,10 @@ authz:
   # optional (default: 24)
   approval_ttl_hours: 24.0
 
+# Maximum available ongoing-work features, not owner consent.
+# off | local | learning | handoff | delegation
+continuity_ceiling: delegation
+
 memory:
   # Your IANA time zone for chat and deadlines
   default_timezone: Asia/Kolkata
@@ -95,8 +99,9 @@ memory:
   enrichment: true
   # optional (default: true)
   query_pipeline: true
-  # optional (default: false)
-  summaries: false
+  # optional (default: true)
+  summaries: true
+  query_rerank: true
   # optional (default: 10)
   summary_thread_messages: 10
   # optional (default: 1500)
@@ -128,12 +133,14 @@ tools:
   manifest_audit: enforce
 
 proactive:
-  # optional (default: false)
-  enabled: false
+  # optional (default: true)
+  enabled: true
   skills:
     - followups
     - research
     - media
+    - preparation
+    - draft_review
   # optional (default: true)
   reminders_enabled: true
   # optional (default: 0.15)

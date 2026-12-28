@@ -89,6 +89,16 @@ reference, date and available text or description. Aether can use that record
 in the **same owner chat** after a restart without a one-hour timer. Re-linking
 a new WhatsApp device or changing the enrolled account can end access.
 
+For a video, Aether starts with a short overview. Ask “What was the first
+speaker's last sentence?” or “What happens at 35 seconds?” to request a closer
+look at the original. An audio check may use a sandbox job and a separate
+transcription or audio model. A thumbnail or a set of still frames cannot
+establish what was said. Reopening depends on the original still being stored,
+current permissions, provider support and available budget. A description can
+remain searchable even after the original is gone. If several files match,
+reply directly to the one you mean. To get the bytes back, ask “Send me the
+original” in the same private chat.
+
 For example, ask about your slot in a schedule, then ask “And for Alexandra?”
 On WhatsApp or Telegram, a further question like “Room numbers?” can use the same schedule
 and the most recent names without having to quote the file again. Aether checks

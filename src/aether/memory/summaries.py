@@ -10,7 +10,7 @@ plaintext; the text and the source event ids are sealed and bound to the row.
 The store upserts in place, so refreshing a thread after N new messages is one
 statement that never piles up duplicates.
 
-Optional model generation rides `memory.summaries`, off by default. The
+Optional model generation rides `memory.summaries`, on by default. The
 summarizer is given the already-rendered event lines and returns plain text;
 its failure costs the summary, never the turn.
 """
