@@ -20,6 +20,7 @@ from .query import RouteFilters, classify, refers_back
 # These words can describe the request without identifying its subject.
 _GENERIC = set(
     tokenize(
+        "what's where's who's how's when's "
         "please can could tell show give check find anything something missing else more still need ready update status now about today tomorrow yesterday later there am should know happen mean explain thanks"
     )
 )
@@ -36,14 +37,14 @@ _REQUEST = set(
         "task tasks todo kuch koi hai week day morning night tonight past recap summary summarize summarise brief overnight"
     )
 )
-_MEDIA = {
-    "image": "shared_image",
-    "photo": "shared_image",
-    "picture": "shared_image",
-    "video": "shared_video",
-    "clip": "shared_video",
-    "audio": "shared_audio",
-    "document": "shared_doc",
+MEDIA_KINDS = {
+    "video": "video",
+    "clip": "video",
+    "image": "image",
+    "photo": "image",
+    "picture": "image",
+    "document": "document",
+    "audio": "audio",
 }
 _SPEECH = re.compile(
     r"\b(?:his|her|their|speaker['’]s) (?:last |final |exact )?(?:statement|words?|line)\b", re.I
@@ -154,7 +155,11 @@ class Topic:
             return frozenset()
         if _SPEECH.search(self.query):
             return frozenset({"shared_video", "shared_audio"})
-        return frozenset(_MEDIA[t] for t in self.terms if t in _MEDIA)
+        return frozenset(
+            "shared_doc" if kind == "document" else f"shared_{kind}"
+            for term, kind in MEDIA_KINDS.items()
+            if term in self.terms
+        )
 
     @cached_property
     def subject(self):
@@ -164,7 +169,7 @@ class Topic:
             return words
         if _SPEECH.search(self.query):
             words = words - set(tokenize("statement words line exact final speaker's"))
-        return words - _MEDIA.keys()
+        return words - MEDIA_KINDS.keys()
 
     @cached_property
     def negated(self):

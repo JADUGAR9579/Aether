@@ -176,3 +176,54 @@ async def test_topic_resolver_knows_type_but_does_not_receive_private_transcript
     assert selected.files == ("clip",)
     prompt = model.calls[0][1][0].text
     assert "video" in prompt and "private transcript" not in prompt
+
+
+@pytest.mark.parametrize(
+    "question,expected",
+    [
+        ("what's place it is?", "clip"),
+        ("Where was this filmed?", "clip"),
+        ("What location is shown in this video?", "clip"),
+        ("what's his last words", "clip"),
+        ("What’s his last words?", "clip"),
+        ("Which place is in the photo?", "map"),
+        ("What place is in the earlier Pune image?", "map"),
+    ],
+)
+async def test_file_detail_belongs_to_current_recording_not_a_similar_older_question(
+    question, expected
+):
+    from types import SimpleNamespace
+
+    prior = [
+        ExchangeRef("a", "What is this place?", files=("map",)),
+        ExchangeRef("b", "His last words in the newsletter?"),
+        ExchangeRef("c", "I mean it", files=("clip",)),
+    ]
+    uploads = [
+        SimpleNamespace(
+            kind="shared_image",
+            meta={"source_message": "map"},
+            payload={"description": "A map of a place near Pune"},
+        ),
+        SimpleNamespace(
+            kind="shared_video",
+            meta={"source_message": "clip"},
+            payload={"description": "A decorated motorcycle"},
+        ),
+    ]
+    model = FakeProvider([])
+    selected, _ = await resolve(_msg(question), prior, model, uploads=uploads)
+    assert selected.local and selected.files == (expected,)
+    assert not model.calls
+
+
+async def test_file_detail_does_not_capture_a_named_question_or_another_source():
+    from types import SimpleNamespace
+
+    prior = [ExchangeRef("a", "I mean it", files=("clip",))]
+    upload = SimpleNamespace(kind="shared_video", meta={"source_message": "clip"}, payload={})
+    for question in ["What city is Jordan visiting?", "What were his last words in the email?"]:
+        model = FakeProvider([Turn(text='{"choice":0,"local":false}')])
+        selected, _ = await resolve(_msg(question), prior, model, uploads=[upload])
+        assert model.calls and not selected.files and not selected.local

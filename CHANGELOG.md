@@ -251,6 +251,14 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Fixed
 
+- Short follow-ups about the place shown or a speaker's last words stay with
+  the active recording instead of switching to an older matching caption.
+  For these questions Aether can inspect only the selected files, not search
+  other chats or recordings. It is asked not to assume ownership or an
+  occasion just because someone shared a video.
+- Gemini retries a temporary service outage once and accepts extra spaces
+  around action names without changing message text.
+
 - Search checks the subject and requested file, page, date or mail source
   before ranking. Unrelated urgent events and daily digests no longer qualify
   just because they are recent. The scoring model can reject every result.

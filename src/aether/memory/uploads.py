@@ -147,6 +147,7 @@ class FileContext:
     refs: tuple[str, ...] = ()
     evidence: tuple[str, ...] = ()
     focus: str = ""
+    media_ids: frozenset[int] = frozenset()
 
 
 async def upload_context(store, message, *, prior_refs=(), missing=False):
@@ -288,4 +289,9 @@ def select_excerpts(rows, message, *, prior_refs=(), previous=(), missing=False,
         tuple(dict.fromkeys(source for _, source, _, _ in chosen if source)),
         tuple(text for _, _, text, _ in chosen if text),
         chosen[0][3].get("latest row selection", "") if len(chosen) == 1 else "",
+        media_ids=frozenset(
+            mid
+            for _, _, _, entry in chosen
+            if type(mid := entry.get("media id")) is int and mid > 0
+        ),
     )

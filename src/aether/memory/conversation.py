@@ -17,10 +17,10 @@ from ..llm.types import Message, Usage
 from ..scope import AccessChanged, require_access
 from .lexical import tokenize
 from .query import refers_back
-from .topics import Topic
+from .topics import MEDIA_KINDS, Topic
 from .uploads import file_kind, source_message, upload_matches
 
-_MEDIA_TERMS = frozenset({"video", "image", "photo", "file", "document", "audio", "picture"})
+_MEDIA_TERMS = frozenset(MEDIA_KINDS) | {"file"}
 
 # File properties that do not have to occur in a brief summary. A named
 # subject, action or comparison still goes through normal resolution.
@@ -34,14 +34,20 @@ _VISUAL = frozenset(
         "wear wearing dress colour color visible background foreground written sign screen holding logo shirt outfit appearance"
     )
 )
+_SETTING = frozenset(tokenize("place location setting city venue filmed recorded"))
 _DETAIL = frozenset(
     tokenize(
-        "first last final exact exactly start beginning end second minute timestamp again look closely read detail zoom"
+        "first last final exact exactly start beginning end second minute timestamp again look closely read detail zoom shown"
     )
 )
 
 
-def _media_question(text, terms, kinds):
+def _media_question(text, terms, kinds, requested):
+    # An explicit return or comparison is not a property of the current file.
+    if not requested <= kinds or re.search(
+        r"\b(first|second) (video|clip|photo|image|picture|audio|file)\b", text, re.I
+    ):
+        return False
     attributes = {word.rstrip("'") for word in terms - _MEDIA_TERMS}
     properties = set()
     if kinds & {"video", "audio"}:
@@ -54,6 +60,8 @@ def _media_question(text, terms, kinds):
             properties.update(word for word in attributes if word.isdigit())
     if kinds & {"video", "image"}:
         properties.update(_VISUAL)
+        if re.search(r"\b(what|which|where|this|that|it|here)\b", text, re.I):
+            properties.update(_SETTING)
     return bool(attributes & properties) and attributes <= properties | _DETAIL
 
 
@@ -106,6 +114,7 @@ class Conversation:
     local: bool = False
     comparison: bool = False
     ambiguous: bool = False
+    file_detail: bool = False
 
     @property
     def subject(self):
@@ -239,19 +248,21 @@ async def resolve(message, turns, provider=None, *, uploads=()):
     for row in uploads:
         types.setdefault(source_message(row), set()).add(file_kind(row))
     kinds = [set().union(*(types.get(ref, ()) for ref in g[-1].files)) for g in groups]
+    # A property of the current file is not an identifier for an older one.
+    # Resolve before scoring shared words like "place" in a previous caption.
+    requested = {MEDIA_KINDS[word] for word in current.terms & MEDIA_KINDS.keys()}
+    if _media_question(message.text, current.terms, kinds[-1], requested):
+        return Conversation(latest, local=True, file_detail=True), usage
     # An explicit kind plus matching file contents beats an unrelated exchange
-    # that happened to mention the same words. For a local property (e.g. a
-    # speaker's final line), keep the file even if the speaker needs clarifying.
+    # that happened to mention the same words.
     candidates = [
-        i for i, group_types in enumerate(kinds) if current.terms & group_types and matches[i]
+        i for i, group_types in enumerate(kinds) if requested & group_types and matches[i]
     ]
     if len(candidates) == 1:
         return select(groups[candidates[0]])
-    if not candidates and _media_question(message.text, current.terms, kinds[-1]):
-        return select(latest)
     # Clarifying a person in the active video should not replace that video.
     if (
-        current.terms & kinds[-1]
+        requested & kinds[-1]
         and len(terms) == 1
         and not any(matches)
         and not terms.intersection(

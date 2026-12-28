@@ -17,6 +17,7 @@ from aether.llm.anthropic_provider import (
 )
 from aether.llm.base import ProviderError
 from aether.llm.gemini_provider import (
+    GeminiProvider,
     _schema_to_gemini,
     messages_to_gemini,
     tools_to_gemini,
@@ -396,6 +397,18 @@ def test_gemini_turn_parsing_synthesizes_ids() -> None:
     assert turn.provider_extra is None  # nothing signed -> nothing round-tripped
 
 
+def test_gemini_padded_reply_name_keeps_arguments_and_original_part() -> None:
+    args = {"text": "  reply  "}
+    call = SimpleNamespace(name=" message__send ", args=args)
+    candidate = SimpleNamespace(
+        content=SimpleNamespace(parts=[SimpleNamespace(function_call=call)]), finish_reason="STOP"
+    )
+    turn = turn_from_gemini(SimpleNamespace(candidates=[candidate]))
+    assert turn.tool_calls[0].name == "message__send"
+    assert turn.tool_calls[0].arguments == {"text": "  reply  "}
+    assert call.name == " message__send "
+
+
 def test_gemini_turn_captures_thought_signatures() -> None:
     # Gemini 3 signs function calls; with parallel calls only the first
     # part carries the signature, and the rest echo back bare.
@@ -627,3 +640,17 @@ async def test_nvidia_never_sends_a_prompt_cache_key() -> None:
     await provider.complete("system", [Message.user("hi")], [])
 
     assert "prompt_cache_key" not in client.chat.completions.kwargs
+
+
+@pytest.mark.parametrize("status, attempts", [(503, 2), (403, 1)])
+async def test_gemini_retries_temporary_outage_only_once(monkeypatch, status, attempts):
+    from unittest.mock import AsyncMock
+
+    error = RuntimeError("unavailable")
+    error.code = status
+    generate = AsyncMock(side_effect=error)
+    client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate)))
+    monkeypatch.setattr("aether.llm.gemini_provider.asyncio.sleep", AsyncMock())
+    with pytest.raises(ProviderError):
+        await GeminiProvider(client, "gemini-2.5-flash").complete("", [Message.user("check")], [])
+    assert generate.await_count == attempts

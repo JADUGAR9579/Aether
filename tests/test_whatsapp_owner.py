@@ -1243,6 +1243,10 @@ async def test_video_clarification_replay_and_return_after_reconnect(chat, db, w
                 )
             )
         context = await ask(key, text, "Which speaker?" if key == "follow" else "Ready now.")
+        system, _, offered = answers.calls[-1]
+        ready, _, deferred = system.partition("Tools available but not loaded yet")
+        assert "media__view —" in ready and "media__view —" not in deferred
+        assert any(tool.name == "media__view" for tool in offered)
         assert "Harbour" not in context
         assert "robot at the fair" in context and "SWASTIK" not in context
         assert wa.sync.dialogue[-1].file_refs == ("clip",)
@@ -1316,3 +1320,70 @@ async def test_reviewed_whatsapp_handoff_expires_on_reconnect(chat, db):
     await wa.stop()
     await wa.resume_link()
     assert "unavailable" in await ask("expired")
+
+
+@pytest.mark.parametrize("chat", [True], indirect=True)
+async def test_video_detail_cannot_switch_to_another_stored_clip_or_search(chat, db):
+    from test_native_tools import NativeKit
+
+    from aether.llm.types import ToolCall, VideoBlock
+
+    wa, bridge, kit, _ = chat
+    loop = kit.loop
+    loop._events, loop._media = wa.sync.events, wa.sync.media
+    vision = FakeProvider(
+        [
+            Turn(text="A place on a map"),
+            Turn(text="A motorcycle"),
+            Turn(text="No signs visible"),
+            Turn(text="No clear words"),
+        ]
+    )
+    models = FakeRegistry(vision)
+    loop._attachments = AttachmentProcessor(models, loop._events, media=loop._media)
+    loop._tools = NativeKit(
+        events=loop._events, media=loop._media, providers=models, surfaces=loop._surfaces
+    ).registry
+    answers = FakeProvider([Turn(text="A map"), Turn(text="A motorcycle")])
+    loop._providers = FakeRegistry(answers)
+    for key, text in [("first", "what place is this?"), ("current", "I mean it")]:
+        bridge.data = b"....ftypisom" + key.encode()
+        await wa.sync.receive(
+            wa.access,
+            incoming(
+                wa,
+                key,
+                "/a " + text,
+                reply_id=key + "-clip",
+                reply_author=wa.identity.owner,
+                quote={"file": file(bridge.data, filename=key + ".mp4", media_type="video/mp4")},
+            ),
+        )
+        await loop._tick()
+    old, current = await db.fetchrow("SELECT min(id), max(id) FROM media_blobs")
+    assert old != current
+
+    def inspect(key, mid, text):
+        return Turn(
+            tool_calls=[
+                ToolCall(
+                    key,
+                    "media__view",
+                    {"media_id": mid, "question": text, "_plain": "Checking the video."},
+                )
+            ]
+        )
+
+    answers.calls.clear()
+    answers.turns.append(inspect("wrong", old, "Where is it?"))
+    for key, text in [("place", "what's place it is?"), ("words", "what's his last words")]:
+        answers.turns.extend([inspect(key, current, text), Turn(text="I couldn't verify that.")])
+        await wa.sync.receive(wa.access, incoming(wa, key, "/a " + text))
+        await loop._tick()
+        assert wa.sync.dialogue[-1].file_refs == ("current-clip",)
+    assert len(vision.calls) == 4
+    for _, messages, _ in vision.calls[2:]:
+        block = next(b for b in messages[0].blocks if isinstance(b, VideoBlock))
+        assert base64.b64decode(block.data_b64) == bridge.data
+    for _, _, offered in answers.calls:
+        assert {spec.name for spec in offered} == {"media__view", "message__ask", "message__send"}

@@ -732,8 +732,14 @@ editing, frame extraction, and Groq transcription.
 A quoted or selected upload takes precedence over automatic work and app recall.
 The reasoning model sees the type, source reference, caption and a bounded
 excerpt. Video intake asks for a short overview rather than a transcript.
-For detail, the authorized inspection tool can reopen the original with a
-specific question. Speech questions can use a separate audio track extracted
+A short question about a visible setting or spoken words stays with the
+current compatible file before matching keywords against older topics. A
+specific reply or named subject can still select a different source. The
+model sees the authorized inspection tool as ready to reopen the original
+for a specific question. For these detail-only follow-ups, the tool gate
+limits inspection to the selected file IDs and excludes unrelated searches,
+even if inspection fails. Sharing a video does not establish ownership
+or why it was recorded. Speech questions can use a separate audio track extracted
 in the configured sandbox under the media job budget. No track or no clear
 words is not a quote. If the independent check cannot run, the video model may
 still inspect the original. Sampled frames provide no speech evidence. A
