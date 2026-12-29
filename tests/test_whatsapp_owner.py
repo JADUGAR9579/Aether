@@ -995,8 +995,10 @@ async def test_owner_history_isolated_and_rechecked(chat, db):
         ):
             with use_scope(scope, AsyncMock(return_value=True), whatsapp_history=True):
                 assert not await search()
+                assert not await loop._transcript.whatsapp_window()
         with use_scope(home, AsyncMock(return_value=True)):
             assert not await search()
+            assert not await loop._transcript.whatsapp_window()
         with (
             use_scope(home, AsyncMock(side_effect=[True, False]), whatsapp_history=True),
             pytest.raises(AccessChanged),
@@ -1004,8 +1006,13 @@ async def test_owner_history_isolated_and_rechecked(chat, db):
             await search()
         with use_scope(home, AsyncMock(return_value=True), whatsapp_history=True):
             assert "213" in await search()
+            assert [r["text"] for r in await loop._transcript.whatsapp_window()] == [
+                "Orion venue?",
+                "Room number 213",
+            ]
             with at_revision(1):
                 assert not await search()
+                assert not await loop._transcript.whatsapp_window()
 
 
 async def test_discussion_scaffolding_does_not_displace_named_topic(chat):
@@ -1387,3 +1394,141 @@ async def test_video_detail_cannot_switch_to_another_stored_clip_or_search(chat,
         assert base64.b64decode(block.data_b64) == bridge.data
     for _, _, offered in answers.calls:
         assert {spec.name for spec in offered} == {"media__view", "message__ask", "message__send"}
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_list_followup_keeps_filter_across_a_quoted_clarification(chat):
+    from aether.llm.types import ToolCall
+
+    wa, bridge, kit, _ = chat
+    loop = kit.loop
+    listing = "1. Willow\n2. Horizon\n3. Amber\n4. Mercury\n5. Elm"
+    question = "anything fake except those"
+    loop._planner = FakeProvider([Turn(text='{"choice":1,"local":false,"inspect":"none"}')])
+    answers = FakeProvider(
+        [
+            Turn(text=listing),
+            Turn(
+                tool_calls=[
+                    ToolCall(
+                        "ask",
+                        "message__ask",
+                        {
+                            "question": "Which items do you mean?",
+                            "_plain": "Checking which items you mean.",
+                        },
+                    )
+                ]
+            ),
+            Turn(text="I need to check other listings."),
+        ]
+    )
+    loop._providers = FakeRegistry(answers)
+
+    async def ask(key, text, **kwargs):
+        prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+        await wa.sync.receive(wa.access, incoming(wa, key, prefix + text, **kwargs))
+        await loop._tick()
+        return "\n".join(m.text for m in answers.calls[-1][1])
+
+    await ask("options", "Find active, genuine internships in my mail")
+    ref = bridge.sent[-1].operation
+    context = await ask("filter", question)
+    assert listing in context and context.endswith(question)
+    assert "Willow" in loop._planner.calls[-1][1][0].text
+    assert wa.sync.dialogue[-1].clarification
+    context = await ask("clarify", "these", reply_id=ref, reply_author=ACCOUNT)
+    assert listing in context and question in context and context.endswith("these")
+    assert wa.sync.dialogue[-1].subject == "options"
+    assert len(loop._planner.calls) == 1
+
+
+@pytest.mark.parametrize("chat", [True], indirect=True)
+async def test_semantic_critique_opens_original_before_first_answer_and_changes_topics(chat):
+    from test_native_tools import NativeKit
+
+    from aether.llm.types import VideoBlock
+
+    wa, bridge, kit, _ = chat
+    loop = kit.loop
+    loop._events, loop._media = wa.sync.events, wa.sync.media
+    vision = FakeProvider(
+        [Turn(text="A demonstration."), Turn(text="The wheel stops before the turn.")]
+    )
+    models = FakeRegistry(vision)
+    loop._attachments = AttachmentProcessor(models, loop._events, media=loop._media)
+    loop._tools = NativeKit(
+        events=loop._events, media=loop._media, providers=models, surfaces=loop._surfaces
+    ).registry
+    answers = FakeProvider(
+        [Turn(text="A demo"), Turn(text="The wheel stops."), Turn(text="New topic")]
+    )
+    loop._providers = FakeRegistry(answers)
+    loop._planner = FakeProvider(
+        [
+            Turn(text='{"choice":1,"local":true,"inspect":"detail"}'),
+            Turn(text='{"choice":0,"local":false,"inspect":"none"}'),
+        ]
+    )
+    bridge.data = b"....ftypisom" + b"demo" * 25
+
+    async def ask(key, text, **kwargs):
+        await wa.sync.receive(wa.access, incoming(wa, key, "/a " + text, **kwargs))
+        await loop._tick()
+        return "\n".join(m.text for m in answers.calls[-1][1])
+
+    await ask(
+        "q",
+        "here",
+        reply_id="clip",
+        reply_author=wa.identity.owner,
+        quote={"file": file(bridge.data, filename="demo.mp4", media_type="video/mp4")},
+    )
+    context = await ask("critique", "what's wrong in it?")
+    assert len(vision.calls) == 2
+    assert "The wheel stops before the turn" in context and context.endswith("what's wrong in it?")
+    assert wa.sync.dialogue[-1].file_refs == ("clip",)
+    block = next(b for b in vision.calls[-1][1][0].blocks if isinstance(b, VideoBlock))
+    assert base64.b64decode(block.data_b64) == bridge.data
+    assert "what's wrong in it?" in vision.calls[-1][1][0].text
+    assert "demo.mp4" not in await ask("later", "What did I get in my inbox?")
+    assert not wa.sync.dialogue[-1].file_refs and len(vision.calls) == 2
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_implicit_list_reference_after_reconnect_is_scoped_and_not_a_command(chat, db):
+    wa, _, kit, _ = chat
+    loop = with_history(wa, kit, db)
+    answers = FakeProvider(
+        [
+            Turn(text="1. Juniper\n2. Cedar"),
+            Turn(text="I can check the rest."),
+            Turn(text="New question."),
+            Turn(text="No list."),
+        ]
+    )
+    loop._providers = FakeRegistry(answers)
+    planner = FakeProvider(
+        [Turn(text='{"choice":1,"local":false}'), Turn(text='{"choice":0,"local":false}')]
+    )
+    loop._planner = planner
+
+    async def ask(key, text):
+        prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+        await wa.sync.receive(wa.access, incoming(wa, key, prefix + text))
+        await loop._tick()
+        return "\n".join(m.text for m in answers.calls[-1][1])
+
+    await ask("first", "Which offers are still open?")
+    ref = wa.sync.dialogue[-1].reply_id
+    await wa.stop()
+    await wa.resume_link()
+    assert not wa.sync.dialogue
+    context = await ask("exclude", "Ignore those and check the rest")
+    assert "Juniper" in planner.calls[0][1][0].text and "2. Cedar" in context
+    assert wa.sync.previous_reply(ref) is None
+    assert wa.sync.dialogue[-1].subject == "first"
+    assert "Juniper" not in await ask("new", "What time is it?")
+    assert await wa.sync.delete(wa.sync.owner_history_token()) == 6
+    assert "Juniper" not in await ask("after", "The second one?")
+    assert len(planner.calls) == 2

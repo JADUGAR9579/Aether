@@ -23,7 +23,7 @@ def test_failed_unanswered_and_current_messages_cannot_change_focus():
         {"direction": "out", "exchange": "now", "text": "Not delivered"},
     ]
     assert delivered(rows, [], "now") == [
-        ExchangeRef("a", "Sam handles hardware", "robot", reply="ra")
+        ExchangeRef("a", "Sam handles hardware", "robot", reply="ra", answer="Done")
     ]
 
 
@@ -212,10 +212,9 @@ async def test_file_detail_belongs_to_current_recording_not_a_similar_older_ques
             payload={"description": "A decorated motorcycle"},
         ),
     ]
-    model = FakeProvider([])
-    selected, _ = await resolve(_msg(question), prior, model, uploads=uploads)
+    # Without the semantic provider the conservative fallback still works.
+    selected, _ = await resolve(_msg(question), prior, uploads=uploads)
     assert selected.local and selected.files == (expected,)
-    assert not model.calls
 
 
 async def test_file_detail_does_not_capture_a_named_question_or_another_source():
@@ -227,3 +226,42 @@ async def test_file_detail_does_not_capture_a_named_question_or_another_source()
         model = FakeProvider([Turn(text='{"choice":0,"local":false}')])
         selected, _ = await resolve(_msg(question), prior, model, uploads=[upload])
         assert model.calls and not selected.files and not selected.local
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Where was this shot?",
+        "याचा शेवट कसा झाला?",
+        "what's wrong in it?",
+        "Why would that not work?",
+    ],
+)
+async def test_semantic_choice_precedes_recency_and_word_overlap(question):
+    import json
+
+    prior = [
+        ExchangeRef("a", question, answer="An earlier list"),
+        ExchangeRef("b", "See", files=("video",), answer="private file extract"),
+    ]
+    model = FakeProvider([Turn(text='{"choice":2,"local":true,"inspect":"detail"}')])
+    selected, _ = await resolve(_msg(question), prior, model)
+    assert selected.files == ("video",) and selected.inspection == "detail"
+    prompt = json.loads(model.calls[0][1][0].text)
+    assert prompt["topics_oldest_first"][0]["delivered_reply"] == "An earlier list"
+    assert prompt["current"] == question and not model.calls[0][-1]
+    assert "private file extract" not in model.calls[0][1][0].text
+
+
+async def test_model_can_decline_a_lexical_match_or_return_to_an_older_file():
+    prior = [ExchangeRef("a", "A", files=("one",)), ExchangeRef("b", "B", files=("two",))]
+    model = FakeProvider(
+        [
+            Turn(text='{"choice":0,"local":false}'),
+            Turn(text='{"choice":1,"local":true,"inspect":"speech"}'),
+        ]
+    )
+    selected, _ = await resolve(_msg("it?"), prior, model)
+    assert not selected.files and selected.semantic
+    selected, _ = await resolve(_msg("What were the closing remarks?"), prior, model)
+    assert selected.files == ("one",) and selected.inspection == "speech"

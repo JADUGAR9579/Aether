@@ -87,6 +87,7 @@ class Exchange:
     checked: tuple[str, ...] = ()
     file_refs: tuple[str, ...] = ()
     subject: str = ""
+    clarification: bool = False
 
     def matches(self, ref):
         return bool(ref) and ref in (self.request_id, self.reply_id)
@@ -124,7 +125,18 @@ class Sync:
                 return turn.answer
         return None
 
-    def remember(self, message, reply_id, answer, *, background, checked, file_refs=(), subject=""):
+    def remember(
+        self,
+        message,
+        reply_id,
+        answer,
+        *,
+        background,
+        checked,
+        file_refs=(),
+        subject="",
+        clarification=False,
+    ):
         if self._dialogue_revision != message.memory_revision:
             self.dialogue.clear()
             self._dialogue_revision = message.memory_revision
@@ -133,7 +145,7 @@ class Sync:
                 message.message_id,
                 reply_id,
                 _excerpt(message.text, 1200),
-                _excerpt(answer, 1200),
+                _excerpt(answer, 3200),
                 message.reply_to_id,
                 _excerpt(message.reply_to_text, 1600),
                 message.reply_sender,
@@ -141,6 +153,7 @@ class Sync:
                 tuple(sorted(checked)),
                 file_refs,
                 subject,
+                clarification,
             )
         )
 
@@ -161,8 +174,30 @@ class Sync:
                     ref = turn.quote_id
                     if not ref:
                         break
-            return list(reversed(thread))
+            thread.reverse()
+            # The selected quote supplies the object, not necessarily the intent.
+            # Only the immediately unanswered question can accompany it.
+            if thread and turns[-1].clarification and turns[-1] not in thread:
+                thread.append(turns[-1])
+            return thread
         return turns
+
+    def with_saved(self, live, saved):
+        """A transient view, never restore delivery IDs or permission to issue commands."""
+        ids = {turn.request_id for turn in live}
+        previous = [
+            Exchange(
+                t.key,
+                "",
+                _excerpt(t.question, 1200),
+                _excerpt(t.answer, 3200),
+                subject=t.subject,
+                clarification=t.clarification,
+            )
+            for t in saved
+            if t.key not in ids
+        ]
+        return (previous + live)[-self.dialogue.maxlen :]
 
     def invalidate_history(self):
         self.version += 1

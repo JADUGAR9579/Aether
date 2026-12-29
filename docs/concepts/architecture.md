@@ -410,12 +410,18 @@ uses its eight-exchange private window, cleared on reconnect or access change.
 A permitted upload may still be reopened by name or direct reply after a
 restart. A bare follow-up cannot rely on an expired private window.
 
-For uncertain references the configured reasoning model can receive the current
-request, bounded first and latest owner questions from up to eight candidate
-subjects, and matching words from the current request. This optional call has
-no tools and a six-second timeout. It can identify a new subject, continue one,
-compare two or ask for clarification. Invalid choices do not open an arbitrary
-file. This decision cannot authorize actions or modify the standing profile.
+Without a new file or direct reply, the configured reasoning model resolves
+references before lexical matching. It gets the current message and up to eight
+candidate subjects with bounded requests, delivered reply excerpts, file types
+and matching words, not file extracts. A list in a reply identifies what to
+filter or exclude, not proof of authenticity or availability. A direct reply
+can supply the missing object of the last clarification without restarting the
+earlier request. No previous turn is permission to act.
+
+The selector has no tools and a ten-second timeout. It can continue a subject,
+compare two, start a new one, request file inspection or flag ambiguity. Invalid
+choices cannot open an arbitrary file. If the selector is unavailable, local
+matching can still use the live window, not restored WhatsApp pairs.
 
 The ordinary prompt keeps up to four recent exchanges and can include short
 excerpts of older owner messages on the selected subject. Newer corrections
@@ -456,19 +462,23 @@ permission. Ordinary delivered text pairs are saved together. Quoted turns,
 file results and imported WhatsApp lookups are excluded. Optional normalized
 question embeddings are sealed in the request, never in the global index.
 Discussion questions and short continuations can retrieve earlier excerpts
-before the first model call. Explicit conversation search uses the same
+before the answer. When history access is permitted, up to eight recent saved
+pairs can fill gaps in the live window for semantic selection across reconnects.
+Only selected exchanges enter the answering dialogue. Restored exchanges never
+restore command or approval targets. This does not restore an expired quote or
+file reference. Explicit conversation search uses the same
 filters as Telegram and Discord. The generic recent-message reader excludes
 WhatsApp. Deleting the owner archive covers all links including retired ones.
 
 Independently, WhatsApp keeps up to eight delivered exchanges in the current connection. Each includes the request and reply IDs, bounded
 text, quote attribution and separate labels for available app background and
 successful reads. A direct reply follows the linked exchanges. Otherwise the
-window favors the latest three exchanges and a fourth selected by topic overlap,
-breaking ties by recency. It drops whole older exchanges to fit the prompt.
+window favors the latest three exchanges and the start of the selected topic,
+falling back to topic overlap and recency. It drops whole older exchanges to fit the prompt.
 Reconnecting, permission changes and history invalidation clear the window.
 
 When a WhatsApp turn has a quote or prior conversation but no active file
-inspection tool, the first offer lets
+inspection tool or identified need for an outside lookup, the first offer lets
 the model answer, clarify or request the full tools. The last option starts a
 normal proposal round with the same history, preferences and time. A routing
 proposal cannot run an action. Both calls count toward usage and share the
@@ -732,11 +742,12 @@ editing, frame extraction, and Groq transcription.
 A quoted or selected upload takes precedence over automatic work and app recall.
 The reasoning model sees the type, source reference, caption and a bounded
 excerpt. Video intake asks for a short overview rather than a transcript.
-A short question about a visible setting or spoken words stays with the
-current compatible file before matching keywords against older topics. A
-specific reply or named subject can still select a different source. The
-model sees the authorized inspection tool as ready to reopen the original
-for a specific question. For these detail-only follow-ups, the tool gate
+For a read-only question requiring a closer look or spoken evidence, the
+selector can request inspection regardless of wording or language. With one
+selected original and an available viewer, the loop runs the ordinary authorized
+read before answering, under the same timeout and audit checks. The answer
+model gets the result as untrusted evidence. Other file requests can still
+use the authorized inspection tool. For these detail-only follow-ups, the tool gate
 limits inspection to the selected file IDs and excludes unrelated searches,
 even if inspection fails. Sharing a video does not establish ownership
 or why it was recorded. Speech questions can use a separate audio track extracted

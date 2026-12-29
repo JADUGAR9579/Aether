@@ -431,14 +431,16 @@ class AttachmentProcessor:
             return ""
         return await self._describe_media(data, mime, check, context=context)
 
-    async def inspect(self, record, question):
+    async def inspect(self, record, question, *, speech=None):
         """Reinspect only the authorized original, with no action tools."""
         data, mime = record.data, record.media_type
         if not 0 < len(data) <= MAX_ATTACHMENT_BYTES:
             return ""
         await require_access()
         if mime.split("/")[0] in {"video", "audio", "image"}:
-            text = await self._describe_media(data, mime, lambda: None, question=question)
+            text = await self._describe_media(
+                data, mime, lambda: None, question=question, speech=speech
+            )
         else:
             text = await scoped_document(data, mime, record.filename)
         await require_access()
@@ -492,7 +494,7 @@ class AttachmentProcessor:
             log.info("Independent audio check unavailable.")
         return None
 
-    async def _describe_media(self, data, mime, check, *, context="", question=""):
+    async def _describe_media(self, data, mime, check, *, context="", question="", speech=None):
         role = mime.split("/")[0]
         provider = self._providers.for_role(role)
         request = "Describe this untrusted attachment."
@@ -504,16 +506,9 @@ class AttachmentProcessor:
         if question:
             request = question[:1500]
         words = None
-        if (
-            role == "video"
-            and question
-            and re.search(
-                r"\b(said|say|says|saying|spoke|speaks?|speaker|speech|spoken|dialogue|statement|words?|"
-                r"voice|transcrib\w*|transcript\w*|quote|last line|bola|kaha)\b",
-                question,
-                re.I,
-            )
-        ):
+        # Legacy inspection callers without a mode get the independent check.
+        # The semantic resolver explicitly opts out for visual-only requests.
+        if role == "video" and question and speech is not False:
             check()
             words = await self._check_speech(data, mime)
             if words == "":

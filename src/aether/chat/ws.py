@@ -51,7 +51,7 @@ class ChatHistory:
             pass  # Keyword search does not depend on the embedding provider.
         return None
 
-    async def save_whatsapp(self, message, answer: str) -> None:
+    async def save_whatsapp(self, message, answer: str, *, subject="", clarification=False) -> None:
         """Only an ordinary, delivered owner exchange. Commit both halves together."""
         key = whatsapp_history_key()
         if (
@@ -86,7 +86,44 @@ class ChatHistory:
                 message.sent_at,
                 extra,
             )
-            await self._insert(conn, "whatsapp", "out", answer, key, message.message_id, None, {})
+            thread = {"subject": subject, "clarification": clarification}
+            await self._insert(
+                conn, "whatsapp", "out", answer, key, message.message_id, None, {"thread": thread}
+            )
+
+    async def whatsapp_window(self):
+        """Recent eligible owner pairs for reference resolution, never generic history."""
+        key = whatsapp_history_key()
+        if not key:
+            return []
+        await require_access()
+        rows = await self._pool.fetch(
+            "SELECT id, direction, payload_enc FROM chat_messages WHERE scope_token=$1 "
+            "ORDER BY id DESC LIMIT 16",
+            self._cipher.blind_token("chat.scope", key),
+        )
+        await require_access()
+        result = []
+        for row in reversed(rows):
+            try:
+                data = self._cipher.decrypt_json(
+                    row["payload_enc"], aad=f"chat_messages:payload_enc:{row['id']}"
+                )
+            except CryptoError:
+                continue
+            if data.get("surface") != "whatsapp" or data.get("scope") != key:
+                continue
+            thread = data.get("thread", {})
+            result.append(
+                {
+                    "direction": row["direction"],
+                    "text": data["text"],
+                    "exchange": data.get("exchange", ""),
+                    "subject": thread.get("subject", ""),
+                    "clarification": bool(thread.get("clarification")),
+                }
+            )
+        return result
 
     async def append(
         self,

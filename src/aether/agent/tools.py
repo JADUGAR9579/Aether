@@ -1090,7 +1090,7 @@ def register_native_tools(
         question = str(params.get("question", "")).strip() or f"What is in this {kind}?"
         processor = attachment_processor or AttachmentProcessor(providers, events)
         try:
-            detail = await processor.inspect(record, question)
+            detail = await processor.inspect(record, question, speech=params.get("speech", False))
         except AccessChanged:
             raise
         except Exception:
@@ -2074,6 +2074,10 @@ def register_native_tools(
                             "media_id": {
                                 "type": "integer",
                                 "description": "the media id find_media shows",
+                            },
+                            "speech": {
+                                "type": "boolean",
+                                "description": "True if the answer needs spoken evidence from video, in any language.",
                             },
                             "question": {
                                 "type": "string",

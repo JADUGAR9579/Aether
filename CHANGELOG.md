@@ -8,6 +8,10 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- The configured reasoning model can now receive bounded questions and delivered
+  replies from this chat to resolve follow-ups, including recent saved text after
+  WhatsApp reconnects when history is allowed. This can add a model call and
+  an original-file check. No new setting or migration is required.
 - Restart after upgrading. Automatic summaries, reranking close search results
   and the proactive worker now default to on. Existing explicit settings win.
   To avoid extra provider calls, mail preparation or notices, set
@@ -241,9 +245,9 @@ Notable changes to Aether are grouped by release. This project follows
 
 - WhatsApp, Telegram and Discord now follow recent subjects before searching
   other apps. You can correct a detail, switch topics and return to an earlier
-  discussion. An unclear reference can send short excerpts of earlier requests
-  from this chat to the reasoning model for an additional check. This does not
-  change saved profile entries or grant permission to act.
+  discussion. Follow-ups can refer to items in a delivered list, keep exclusions
+  and supply the missing reference after a clarification. This does not change
+  saved profile entries or grant permission to act.
 
 - The panel opens on **Live Activity** instead of **Home**. Manage ongoing
   responsibilities in **Tasks** and mark promises done in **Memory & Context**.
@@ -251,8 +255,9 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Fixed
 
-- Short follow-ups about the place shown or a speaker's last words stay with
-  the active recording instead of switching to an older matching caption.
+- File follow-ups use the meaning of the question rather than fixed phrases.
+  For a closer look or spoken evidence, Aether can check the selected original
+  before answering rather than relying on a summary or an older caption.
   For these questions Aether can inspect only the selected files, not search
   other chats or recordings. It is asked not to assume ownership or an
   occasion just because someone shared a video.

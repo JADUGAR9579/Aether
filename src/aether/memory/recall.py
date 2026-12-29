@@ -509,7 +509,11 @@ class ScopedRead:
             and row.get("exchange")
             and row["exchange"] != self.message.message_id
         ]
-        if not search and conversational and self.local_only:
+        if (
+            not search
+            and conversational
+            and (self.local_only or self.conversation.semantic and self.conversation.turns)
+        ):
             keys = self.conversation.keys
             prior = [row for row in prior if row["exchange"] in keys]
         self_reference = (
@@ -618,7 +622,15 @@ class ScopedRead:
         # Restore wording only from a delivered, standalone reply. A transcript
         # row alone cannot establish provenance, even within the same scope.
         if self.intent != "current" and (
-            quoted or (conversational and _REVISION_RE.search(self.message.text))
+            quoted
+            or (
+                conversational
+                and (
+                    self.conversation.semantic
+                    and self.conversation.turns
+                    or _REVISION_RE.search(self.message.text)
+                )
+            )
         ):
             eligible = {prior[i]["exchange"] for i in chosen}
             for row in rows:
