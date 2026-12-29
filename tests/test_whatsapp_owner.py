@@ -1444,13 +1444,16 @@ async def test_list_followup_keeps_filter_across_a_quoted_clarification(chat):
 
 
 @pytest.mark.parametrize("chat", [True], indirect=True)
-async def test_semantic_critique_opens_original_before_first_answer_and_changes_topics(chat):
+@pytest.mark.parametrize("restart", [False, True])
+async def test_semantic_critique_opens_original_before_first_answer_and_changes_topics(
+    chat, db, restart
+):
     from test_native_tools import NativeKit
 
     from aether.llm.types import VideoBlock
 
     wa, bridge, kit, _ = chat
-    loop = kit.loop
+    loop = with_history(wa, kit, db) if restart else kit.loop
     loop._events, loop._media = wa.sync.events, wa.sync.media
     vision = FakeProvider(
         [Turn(text="A demonstration."), Turn(text="The wheel stops before the turn.")]
@@ -1484,6 +1487,27 @@ async def test_semantic_critique_opens_original_before_first_answer_and_changes_
         reply_author=wa.identity.owner,
         quote={"file": file(bridge.data, filename="demo.mp4", media_type="video/mp4")},
     )
+    if restart:
+        from aether.chat import ChatHistory
+        from aether.memory.access import at_revision
+        from aether.scope import use_scope
+
+        await wa.stop()
+        loop._transcript = ChatHistory(db, wa.store.cipher)
+        await wa.resume_link()
+        assert not wa.sync.dialogue
+        with (
+            at_revision(0),
+            use_scope(
+                loop._surfaces.endpoint(wa), AsyncMock(return_value=True), whatsapp_history=True
+            ),
+        ):
+            saved = await loop._transcript.whatsapp_window()
+            assert [turn["text"] for turn in saved] == ["here", ""]
+            assert saved[-1]["file_refs"] == ("clip",)
+        assert not await loop._transcript.recent()
+        # Simulate a cold event cache; exact file restoration cannot depend on it.
+        loop._events._index.remove(await db.fetchval("SELECT id FROM events"))
     context = await ask("critique", "what's wrong in it?")
     assert len(vision.calls) == 2
     assert "The wheel stops before the turn" in context and context.endswith("what's wrong in it?")
@@ -1532,3 +1556,127 @@ async def test_implicit_list_reference_after_reconnect_is_scoped_and_not_a_comma
     assert await wa.sync.delete(wa.sync.owner_history_token()) == 6
     assert "Juniper" not in await ask("after", "The second one?")
     assert len(planner.calls) == 2
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_direct_file_reconnect_and_archive_deletion(chat, db):
+    wa, bridge, kit, _ = chat
+    loop = with_history(wa, kit, db)
+    loop._events = wa.sync.events
+    loop._attachments = AttachmentProcessor(
+        FakeRegistry(FakeProvider([])), loop._events, media=wa.sync.media
+    )
+    prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+    await wa.sync.receive(
+        wa.access,
+        incoming(wa, "file", prefix + "save", flags=["caption"], attachments=[file(bridge.data)]),
+    )
+    await loop._tick()
+    assert "File saved" in bridge.sent[-1].text
+    await wa.stop()
+    await wa.resume_link()
+    answers = FakeProvider([Turn(text="Yes"), Turn(text="No")])
+    loop._providers = FakeRegistry(answers)
+    loop._planner = FakeProvider([Turn(text='{"choice":1,"local":true}')])
+
+    async def ask(key):
+        await wa.sync.receive(wa.access, incoming(wa, key, prefix + "What does it contain?"))
+        await loop._tick()
+        return "\n".join(m.text for m in answers.calls[-1][1])
+
+    assert bridge.data.decode() in await ask("next")
+    assert wa.sync.dialogue[-1].file_refs == ("file",)
+    assert await wa.sync.delete(wa.sync.owner_history_token()) == 2
+    assert await wa.sync.media.total_bytes() == len(bridge.data)
+    assert bridge.data.decode() not in await ask("later")
+
+
+async def test_owner_quota_keeps_old_original_and_requote_repairs_text_only(chat, db):
+    from aether.media.store import MediaStoreFull
+
+    wa, bridge, kit, _ = chat
+    loop = with_history(wa, kit, db)
+    loop._events = wa.sync.events
+    media = wa.sync.media
+    loop._attachments = AttachmentProcessor(
+        FakeRegistry(FakeProvider([])), loop._events, media=media
+    )
+    loop._providers = FakeRegistry(FakeProvider([Turn(text="Read it.") for _ in range(3)]))
+
+    async def quote(key, ref):
+        await wa.sync.receive(
+            wa.access,
+            incoming(
+                wa,
+                key,
+                "Read it",
+                reply_id=ref,
+                reply_author=wa.identity.owner,
+                quote={"file": file(bridge.data)},
+            ),
+        )
+        await loop._tick()
+        return bridge.sent[-1].text
+
+    await quote("q1", "original")
+    mid = await db.fetchval("SELECT id FROM media_blobs")
+    media._config.storage_quota_mb = 1
+    with pytest.raises(MediaStoreFull):
+        await media.put(b"x" * 1048576, filename="new", origin="telegram")
+    media._config.storage_quota_mb = 0
+    bridge.data = b"another text file"
+    assert "storage limit" in await quote("q2", "another")
+    assert await media.stored(mid)
+    media._config.storage_quota_mb = 1
+    assert "storage limit" not in await quote("q3", "another")
+    assert await db.fetchval("SELECT count(*) FROM media_blobs") == 2
+    assert await db.fetchval("SELECT count(*) FROM events") == 2
+    assert all(e.payload.get("media_id") for e in loop._events._index.recent(2))
+
+
+async def test_forget_shared_owner_upload_frees_only_last_copy_and_tombstones(chat, db):
+    from aether.memory.control import MemoryControl
+    from aether.memory.lexical import LexicalIndex
+
+    wa, bridge, kit, _ = chat
+    loop = with_history(wa, kit, db)
+    s = wa.sync
+    loop._events = s.events
+    loop._attachments = AttachmentProcessor(FakeRegistry(FakeProvider([])), s.events, media=s.media)
+    for key in ("first", "second"):
+        await s.receive(
+            wa.access, incoming(wa, key, "save", flags=["caption"], attachments=[file(bridge.data)])
+        )
+        await loop._tick()
+    control = MemoryControl(
+        pool=db,
+        cipher=wa.store.cipher,
+        audit=AsyncMock(),
+        events=s.events,
+        index=s.events._index,
+        lexical=LexicalIndex(hot_chunks=100),
+    )
+    first, second = s.events._index.recent(2)
+    assert await s.media.total_bytes() == len(bridge.data)
+    assert await db.fetchval("SELECT count(*) FROM chat_messages") == 2
+    await control.forget_event(first.id)
+    assert await db.fetchval("SELECT count(*) FROM chat_messages") == 1
+    assert await s.media.total_bytes() == len(bridge.data)
+    s.paused = True
+    await control.forget_event(second.id)
+    assert not await db.fetchval("SELECT count(*) FROM chat_messages")
+    assert not s.paused and not s.dialogue and not await s.media.total_bytes()
+    loop._providers = FakeRegistry(FakeProvider([]))
+    await s.receive(
+        wa.access,
+        incoming(
+            wa,
+            "new",
+            "check",
+            reply_id="first",
+            reply_author=wa.identity.owner,
+            quote={"file": file(bridge.data)},
+        ),
+    )
+    await loop._tick()
+    assert not await s.media.total_bytes()

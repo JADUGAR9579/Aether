@@ -34,7 +34,7 @@ from .facts import Facts
 from .indexes import MemoryIndex
 from .lexical import LexicalIndex
 from .mail import MAIL_KIND, parse_addresses
-from .storage import MemoryAccess
+from .storage import MemoryAccess, lock_media, release_file
 from .summaries import DAILY, THREAD, WEEKLY, Summaries
 
 log = logging.getLogger("aether.memory.control")
@@ -392,6 +392,13 @@ class MemoryControl:
             if event.kind == "chat_message" and (key := event.meta.get("scope")):
                 await self._forget_transcript(conn, event, key)
             await conn.execute("DELETE FROM events WHERE id=$1", event_id)
+            if event.source == "whatsapp_upload":
+                await self._forget_file_focus(conn, event)
+                if media_id := event.payload.get("media_id"):
+                    await self._release_upload(conn, media_id)
+        if event.source == "whatsapp_upload" and self._events.whatsapp:
+            self._events.whatsapp.invalidate_history()
+            self._events.whatsapp.resume_downloads()
         self._index.remove(event_id)
         self._lexical.remove_event(event_id)
         if self._vectors is not None:
@@ -408,6 +415,43 @@ class MemoryControl:
             label=label,
             counts={"chunks": chunks, "commitments": commitments, "facts": facts},
         )
+
+    async def _forget_file_focus(self, conn, event):
+        # File references are private and can repeat on different links. Match
+        # both the encrypted upload scope and the exact source, never prose.
+        scope = event.meta.get("scope")
+        source = event.payload.get("source_message")
+        if not scope or not source:
+            return
+        async for row in conn.cursor(
+            "SELECT id,payload_enc FROM chat_messages WHERE surface_token=$1 AND direction='out'",
+            self._cipher.blind_token("source", "whatsapp"),
+        ):
+            payload = self._cipher.decrypt_json(
+                row["payload_enc"], f"chat_messages:payload_enc:{row['id']}"
+            )
+            focus = payload.get("file_focus", {})
+            if focus.get("file_scope") == scope and source in focus["files"]:
+                await conn.execute("DELETE FROM chat_messages WHERE id=$1", row["id"])
+
+    async def _release_upload(self, conn, media_id):
+        # Different owner messages can share a blob. References are sealed, so
+        # only an explicit Forget pays for this scan, not every download.
+        await lock_media(conn)
+        token = self._cipher.blind_token("source", "whatsapp_upload")
+        if not await conn.fetchval(
+            "SELECT 1 FROM media_blobs WHERE id=$1 AND origin_token=$2", media_id, token
+        ):
+            return
+        async for row in conn.cursor(
+            "SELECT id,payload_enc FROM events WHERE source_token=$1", token
+        ):
+            payload = self._cipher.decrypt_json(
+                row["payload_enc"], f"events:payload_enc:{row['id']}"
+            )
+            if payload.get("media_id") == media_id:
+                return
+        await release_file(conn, media_id)
 
     async def forget_evidence(self, item_id: int, *, actor: str = "owner") -> ForgetReport:
         async with self.access.change(invalidate=True) as conn:

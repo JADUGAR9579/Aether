@@ -8,6 +8,12 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Restart to enable WhatsApp file continuity for new conversations. With
+  history allowed, recent encrypted file references and questions can be
+  reused on the same link after reconnecting. No migration is needed. Quota
+  cleanup no longer evicts saved WhatsApp originals. Use **Forget** for owner
+  uploads or **Manage saved history** for imported chats to free space.
+
 - The configured reasoning model can now receive bounded questions and delivered
   replies from this chat to resolve follow-ups, including recent saved text after
   WhatsApp reconnects when history is allowed. This can add a model call and
@@ -254,6 +260,11 @@ Notable changes to Aether are grouped by release. This project follows
   The **Saved priorities** card has been removed.
 
 ### Fixed
+
+- WhatsApp caption edits keep saved attachments and pending downloads. Edits
+  in other chats no longer erase the owner's live discussion. Requoting a
+  text-only upload can restore its original after space is freed. Forgetting
+  an upload also removes linked reminders and releases unused originals.
 
 - File follow-ups use the meaning of the question rather than fixed phrases.
   For a closer look or spoken evidence, Aether can check the selected original

@@ -103,6 +103,7 @@ from ..memory.uploads import (
     available_uploads,
     select_excerpts,
     select_uploads,
+    source_message,
 )
 from ..memory.vectors import MemoryHit, VectorMemory
 from ..memory.verify import (
@@ -2066,10 +2067,21 @@ class AgentLoop:
         else:
             await self._inbound_states.mark_expired(record.id)
 
+    async def _save_file_focus(self, message, exchange):
+        if not whatsapp_history_key() or not self._permitted_reference("history"):
+            return
+        try:
+            await self._transcript.save_whatsapp_focus(message, exchange)
+        except AccessChanged:
+            raise
+        except Exception:
+            log.warning("Could not save WhatsApp file context.")
+
     async def _save_whatsapp_upload(self, message, record):
         """A file caption is not a command, task decision or approval."""
-        note = "I couldn't save this file. Please resend it."
+        note = "I couldn't save this file. Check the file storage limit before sharing it again."
         stored = False
+        text = ""
         if self._attachments:
             try:
                 async with asyncio.timeout(self._config.agent.turn_timeout_seconds):
@@ -2090,9 +2102,9 @@ class AgentLoop:
         refs = await self._surfaces.send_to_user(
             note, only={message.surface}, reply_to=message.message_id, private_recall=True
         )
-        if stored and refs.get("whatsapp"):
+        if (stored or text) and refs.get("whatsapp"):
             await require_access()
-            message.connector.sync.remember(
+            exchange = message.connector.sync.remember(
                 replace(message, text="Shared a file"),
                 refs["whatsapp"],
                 note,
@@ -2100,6 +2112,7 @@ class AgentLoop:
                 checked=set(),
                 file_refs=(message.message_id,),
             )
+            await self._save_file_focus(message, exchange)
         await self._settle_inbound(
             [record], answered=bool(refs), refs=refs, reason="upload response not delivered"
         )
@@ -2148,14 +2161,19 @@ class AgentLoop:
             try:
                 if self._attachments:
                     async with asyncio.timeout(self._config.agent.turn_timeout_seconds):
-                        context = await self._attachments.read_quote(
+                        context, unsaved = await self._attachments.read_quote(
                             message.reply_file,
                             message,
                             retained_only=bool(message.memory_revision),
                         )
+                    if unsaved:
+                        message = replace(message, original_unsaved=True)
                     if context:
                         return replace(
-                            message, unavailable="", reply_file=None, reply_file_context=context
+                            message,
+                            unavailable="",
+                            reply_file=None,
+                            reply_file_context=context,
                         )
             except Exception:
                 log.warning("Could not read the quoted file.")
@@ -2177,7 +2195,9 @@ class AgentLoop:
                 reply_file_context="Only the caption is available. The file itself could not be read.",
             )
         text = (
-            "I couldn't read that file. Please resend it or paste the relevant text here."
+            "I couldn't save or read the original file. Check the file storage limit before sharing it again."
+            if message.original_unsaved
+            else "I couldn't read that file. Please resend it or paste the relevant text here."
             if missing == "file"
             else "I couldn't access the message you replied to. Please resend it or paste it here."
         )
@@ -2349,7 +2369,13 @@ class AgentLoop:
                 if command_origin and message.whatsapp and message.attachments:
                     with (
                         use_origin(command_origin),
-                        use_scope(message.scope, lambda m=message: self._current(m)),
+                        use_scope(
+                            message.scope,
+                            lambda m=message: self._current(m),
+                            whatsapp_history=bool(
+                                self.memory_access and self._transcript and not message.forwarded
+                            ),
+                        ),
                     ):
                         await self._save_whatsapp_upload(message, record)
                     continue
@@ -3839,8 +3865,17 @@ class AgentLoop:
                         raise
                     except Exception:
                         log.warning("Recent WhatsApp conversation unavailable.")
+                uploads = await available_uploads(
+                    self._events, message, refs={ref for t in candidates for ref in t.file_refs}
+                )
+                if candidates is not exchanges:
+                    # Never surface a restored question if its source is gone or
+                    # no longer permitted. A live turn can still explain a failure.
+                    permitted = {source_message(row) for row in uploads}
+                    candidates = [
+                        t for t in candidates if t.reply_id or set(t.file_refs) <= permitted
+                    ]
                 turns = delivered_exchanges(rows, candidates, message.message_id)
-                uploads = await available_uploads(self._events, message)
                 if not message.forwarded:
                     if private_chat and scoped_memory.version != chat_version:
                         raise AccessChanged
@@ -5114,6 +5149,8 @@ class AgentLoop:
                     # waits; record where it landed so a later "why?" can
                     # find this trace
                     outcomes: dict[str, bool] = {}
+                    if messages[0].original_unsaved:
+                        reply += "\n\nI couldn't save the original file. Check the file storage limit before sharing it again."
                     reply_to = self._outbound_reply_target(messages, records, force_quote)
                     if read and not reply_was_fallback:
                         read.prepare_reply(reply, calls, question=isinstance(outcome, Ask))
@@ -5185,7 +5222,7 @@ class AgentLoop:
                             and tool.spec.risk == "read"
                             and tool.spec.capability != "tools"
                         }
-                        scoped_memory.remember(
+                        exchange = scoped_memory.remember(
                             messages[0],
                             refs["whatsapp"],
                             ""
@@ -5199,6 +5236,8 @@ class AgentLoop:
                             subject=conversation.subject,
                             clarification=isinstance(outcome, Ask),
                         )
+                        if file_refs and scoped_version is None and not messages[0].preview_only:
+                            await self._save_file_focus(messages[0], exchange)
                         if (
                             whatsapp_history_key()
                             and not private_quote

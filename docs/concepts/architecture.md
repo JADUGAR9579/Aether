@@ -406,9 +406,12 @@ are not new instructions, approval targets or evidence of current facts.
 Telegram and Discord rebuild subjects from up to 20 encrypted transcript rows
 in the same verified chat. Successful replies carry the exchange, subject and
 reply references. A failed delivery does not advance the subject. WhatsApp
-uses its eight-exchange private window, cleared on reconnect or access change.
-A permitted upload may still be reopened by name or direct reply after a
-restart. A bare follow-up cannot rely on an expired private window.
+uses an eight-exchange private window. When history is permitted, semantic
+selection can refill it from encrypted text exchanges and file references after
+a reconnect. Exact WhatsApp source references are checked against PostgreSQL
+in the current upload scope, even outside the recent index. A missing source
+cannot contribute its archived question. A failed selector cannot silently
+choose an archived thread.
 
 Without a new file or direct reply, the configured reasoning model resolves
 references before lexical matching. It gets the current message and up to eight
@@ -465,8 +468,11 @@ Discussion questions and short continuations can retrieve earlier excerpts
 before the answer. When history access is permitted, up to eight recent saved
 pairs can fill gaps in the live window for semantic selection across reconnects.
 Only selected exchanges enter the answering dialogue. Restored exchanges never
-restore command or approval targets. This does not restore an expired quote or
-file reference. Explicit conversation search uses the same
+restore command or approval targets. A delivered file turn stores only a
+bounded question or upload marker, subject and clarification state, and scoped
+source references in one encrypted outgoing row with empty searchable text.
+Restoring it never restores quoted text, the generated answer or delivery IDs.
+Explicit conversation search uses the same
 filters as Telegram and Discord. The generic recent-message reader excludes
 WhatsApp. Deleting the owner archive covers all links including retired ones.
 
@@ -475,7 +481,9 @@ text, quote attribution and separate labels for available app background and
 successful reads. A direct reply follows the linked exchanges. Otherwise the
 window favors the latest three exchanges and the start of the selected topic,
 falling back to topic overlap and recency. It drops whole older exchanges to fit the prompt.
-Reconnecting, permission changes and history invalidation clear the window.
+Reconnecting, permission changes and owner history invalidation clear the live
+window. Edits and revocations in other chats invalidate in-flight reads without
+erasing that window.
 
 When a WhatsApp turn has a quote or prior conversation but no active file
 inspection tool or identified need for an outside lookup, the first offer lets
@@ -736,7 +744,12 @@ approval records or execution history.
 ### Media
 
 `src/aether/media/` keeps shared and generated media encrypted in Postgres under a quota
-with least-recently-used eviction. It also runs image generation, fixed-operation video
+with least-recently-used eviction. Quota checks serialize writers and exclude
+WhatsApp owner uploads and referenced imported WhatsApp attachments. Owner
+uploads commit the event and original together. A full store can leave a
+text-only event, repairable by quoting the same file after space is available.
+Forgetting the upload removes its linked file reminders and releases unshared,
+unprotected bytes. The media service also runs image generation, fixed-operation video
 editing, frame extraction, and Groq transcription.
 
 A quoted or selected upload takes precedence over automatic work and app recall.

@@ -155,17 +155,22 @@ async def upload_context(store, message, *, prior_refs=(), missing=False):
     return selected.prompt
 
 
-async def available_uploads(store, message):
+async def available_uploads(store, message, *, refs=()):
     """One bounded access-checked snapshot for topic matching and excerpt selection."""
     if not message.scope or message.scope != current_scope() or message.reply_file_context:
         return []
-    return await scoped_uploads(store, message.memory_revision)
+    refs = {ref for ref in (*refs, message.reply_to_id) if ref} if message.whatsapp else ()
+    return await scoped_uploads(store, message.memory_revision, refs=refs)
 
 
-async def scoped_uploads(store, memory_revision):
+async def scoped_uploads(store, memory_revision, *, refs=()):
     with upload_scope():
         await require_access()
         rows = await store.recent_uploads()
+        if refs:
+            # Revalidate the binding in PostgreSQL, including after a cold start.
+            rows = [r for r in rows if source_message(r) not in refs]
+            rows.extend(await store.whatsapp_uploads(refs))
         await require_access()
         return [
             row
@@ -187,7 +192,7 @@ def upload_matches(rows, terms):
 
 
 async def select_uploads(store, message, *, prior_refs=(), previous=(), missing=False):
-    rows = await available_uploads(store, message)
+    rows = await available_uploads(store, message, refs=prior_refs)
     return select_excerpts(rows, message, prior_refs=prior_refs, previous=previous, missing=missing)
 
 

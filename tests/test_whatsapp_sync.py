@@ -610,3 +610,29 @@ async def test_contact_media_lookup_rechecks_chat(link):
         assert (await reader.open(params)).data == b.data
         wa.invalidate()
         assert not await reader.open(params)
+
+
+@pytest.mark.parametrize("download_first", [False, True])
+async def test_caption_edit_preserves_original_and_unrelated_owner_dialogue(link, download_first):
+    from aether.connectors.whatsapp.sync import Exchange
+
+    wa, bridge, sync = link
+    sync.dialogue.append(Exchange("a", "b", "question", "reply", file_refs=("clip",)))
+    await sync.receive(wa.access, message(attachments=[file(bridge.data)]))
+    if download_first:
+        await sync.download(wa.access, (await pending(sync))[0])
+    await sync.receive(wa.access, message(edited_at=50, body="corrected caption"))
+    if not download_first:
+        await sync.download(wa.access, (await pending(sync))[0])
+    (event,) = await sync.search("corrected")
+    mid = event.payload["media_id"]
+    assert (await sync.media.get(mid, event_id=event.id)).data == bridge.data
+    assert len(bridge.fetches) == 1
+    assert sync.dialogue[-1].file_refs == ("clip",)
+    sync.media._config.storage_quota_mb = 1
+    with pytest.raises(MediaStoreFull):
+        await sync.media.put(b"x" * 1048576, filename="new.txt", origin="telegram")
+    assert (await sync.media.get(mid, event_id=event.id)).data == bridge.data
+    await sync.receive(wa.access, message(flags=["revoked"]))
+    assert not await sync.media.stored(mid)
+    assert sync.dialogue[-1].file_refs == ("clip",)

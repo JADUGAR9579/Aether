@@ -135,6 +135,7 @@ class InboundMessage:
     )
     preview_only: bool = False
     file_caption: str = ""
+    original_unsaved: bool = False
 
 
 InboundHandler = Callable[[InboundMessage], Awaitable[None]]

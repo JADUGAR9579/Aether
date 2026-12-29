@@ -615,6 +615,11 @@ async def reserve_message(conn, cipher, tag):
     )
 
 
+async def lock_media(conn):
+    # Serialize capacity checks and releases across all writers.
+    await conn.execute("SELECT pg_advisory_xact_lock(834671002)")
+
+
 async def lock_messages(conn):
     await conn.execute("SELECT pg_advisory_xact_lock(834671001)")
 

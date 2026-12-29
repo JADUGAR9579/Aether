@@ -19,6 +19,7 @@ from ..scope import (
     eligible,
     require_access,
     scope_key,
+    upload_scope,
     whatsapp_history_key,
 )
 from .search import TranscriptQuery
@@ -91,6 +92,47 @@ class ChatHistory:
                 conn, "whatsapp", "out", answer, key, message.message_id, None, {"thread": thread}
             )
 
+    async def save_whatsapp_focus(self, message, exchange):
+        """One delivered file turn. No searchable text, quote, receipt or generated answer."""
+        key = whatsapp_history_key()
+        if (
+            not key
+            or message.scope != current_scope()
+            or message.forwarded
+            or not message.message_id
+            or message.message_id != exchange.request_id
+            or not exchange.file_refs
+            or not all(exchange.file_refs)
+        ):
+            return
+        await require_access()
+        with upload_scope():
+            file_scope = scope_key()
+        async with self._pool.acquire() as conn, conn.transaction():
+            await guard_write(conn)
+            await lock_messages(conn)
+            # A panel deletion may have cleared the window while we waited.
+            if exchange not in message.connector.sync.dialogue:
+                return
+            await self._insert(
+                conn,
+                "whatsapp",
+                "out",
+                "",
+                key,
+                message.message_id,
+                None,
+                {
+                    "file_focus": {
+                        "file_scope": file_scope,
+                        "question": exchange.question,
+                        "files": exchange.file_refs,
+                        "subject": exchange.subject,
+                        "clarification": exchange.clarification,
+                    }
+                },
+            )
+
     async def whatsapp_window(self):
         """Recent eligible owner pairs for reference resolution, never generic history."""
         key = whatsapp_history_key()
@@ -112,6 +154,24 @@ class ChatHistory:
             except CryptoError:
                 continue
             if data.get("surface") != "whatsapp" or data.get("scope") != key:
+                continue
+            if focus := data.get("file_focus"):
+                # Reconstruct only for the private resolver. The empty stored text
+                # keeps these out of transcript search, including date-only scans.
+                exchange = data["exchange"]
+                result.extend(
+                    (
+                        {"direction": "in", "exchange": exchange, "text": focus["question"]},
+                        {
+                            "direction": "out",
+                            "exchange": exchange,
+                            "text": "",
+                            "file_refs": tuple(focus["files"]),
+                            "subject": focus["subject"],
+                            "clarification": focus["clarification"],
+                        },
+                    )
+                )
                 continue
             thread = data.get("thread", {})
             result.append(

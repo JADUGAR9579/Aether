@@ -305,23 +305,23 @@ class AttachmentProcessor:
 
     async def read_quote(
         self, attachment: Attachment, message: InboundMessage, *, retained_only: bool
-    ) -> str:
+    ) -> tuple[str, bool]:
         """Reopen existing uploads. WhatsApp shares an owner file on first quote."""
         surface = message.surface
         await require_access()
         data, name = attachment.data, attachment.filename
         if not data or len(data) > MAX_ATTACHMENT_BYTES:
-            return ""
+            return "", False
         if message.preview_only:
             text = await self._describe_media(data, "image/jpeg", lambda: None)
-            return f"Only a thumbnail, original file unavailable:\n{text}" if text else ""
+            return f"Only a thumbnail, original file unavailable:\n{text}" if text else "", False
         if surface == "whatsapp":
             text, kept = await self.whatsapp_upload(message, attachment, quoted=True)
         else:
             if retained_only:
                 kept = self._media and await self._media.matching_upload(data, surface)
                 if not kept:
-                    return ""
+                    return "", False
                 attachment = Attachment.from_record(kept)
                 data, name = attachment.data, attachment.filename
             else:
@@ -335,13 +335,17 @@ class AttachmentProcessor:
                     "audio": _audio_media_type(attachment, kept),
                 }[attachment.kind]
                 text = await self._describe_media(data, mime, lambda: None)
+        unsaved = surface == "whatsapp" and not kept
         if not text.strip():
             if not kept:
-                return ""
+                return "", unsaved
             text = "Contents not read. Original saved; inspect it if needed."
         ref = f" (media id {kept.media_id})" if kept else ""
         kind = "document" if attachment.kind == "doc" else attachment.kind
-        return f"File type: {kind} ({attachment.media_type})\n{name}{ref}:\n{text[:DOC_TEXT_CAP]}"
+        return (
+            f"File type: {kind} ({attachment.media_type})\n{name}{ref}:\n{text[:DOC_TEXT_CAP]}",
+            unsaved,
+        )
 
     async def whatsapp_upload(self, message, attachment, *, quoted=False):
         """Keep an explicitly shared owner file separate from synced chat history."""
@@ -360,7 +364,13 @@ class AttachmentProcessor:
         # parsing just as for history; a failed extraction still leaves bytes.
         with upload_scope():
             source = "whatsapp_upload"
-            kept = await self._keep(attachment, source)
+            kept = None
+
+            async def save_original(conn):
+                nonlocal kept
+                kept = await self._keep(attachment, source, transaction=conn)
+                return kept
+
             try:
                 text = await self.describe_scoped(
                     attachment.data,
@@ -390,8 +400,6 @@ class AttachmentProcessor:
                 "file_caption": (message.reply_to_text if quoted else message.file_caption)[:1200],
                 "text": text[:DOC_TEXT_CAP],
             }
-            if kept:
-                payload["media_id"] = kept.media_id
             if not text:
                 payload["extract_note"] = "No readable text could be extracted."
             result = await self._events.ingest(
@@ -400,6 +408,7 @@ class AttachmentProcessor:
                 payload=payload,
                 owner_chat=True,
                 dedup_key=f"owner-upload:{ref}",
+                save_original=save_original,
                 meta={"memory_revision": message.memory_revision, "untrusted": True},
             )
             if not result.stored and result.reason != "duplicate":
@@ -605,7 +614,9 @@ class AttachmentProcessor:
             "untrusted": True,
         }
 
-    async def _keep(self, attachment: Attachment, surface: str) -> MediaRef | None:
+    async def _keep(
+        self, attachment: Attachment, surface: str, *, transaction=None
+    ) -> MediaRef | None:
         """Store the bytes before the ingest, so the event can point at
         them. A full store degrades to an event without a media_id —
         never a dropped message and never a crash."""
@@ -613,7 +624,10 @@ class AttachmentProcessor:
             return None
         try:
             return await self._media.put(
-                attachment.data, filename=attachment.filename, origin=surface
+                attachment.data,
+                filename=attachment.filename,
+                origin=surface,
+                transaction=transaction,
             )
         except MediaStoreFull:
             # the filename never rides the log — a file the user sent is

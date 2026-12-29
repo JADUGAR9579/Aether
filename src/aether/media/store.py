@@ -14,10 +14,8 @@ database reader cannot use the tag to confirm that some known file is
 stored here, the way a bare sha256 column would let them.
 
 Eviction is least-recently-used — put (including dedup hits) and get
-both bump last_used_at — and skips anything a pending approval or an
-undelivered task result still references. The protected set comes from
-the reference columns filtered by status, so a missed clear or a lazy
-expiry can never strand a blob or starve the quota. A put that would
+both bump last_used_at — and skips WhatsApp originals and files still
+needed by pending actions or undelivered task results. A put that would
 breach the quota with nothing evictable raises MediaStoreFull; callers
 turn that into a plain note, never a crash.
 """
@@ -32,7 +30,7 @@ from typing import Any
 
 from ..config import MediaConfig
 from ..memory.crypto import Cipher, CryptoError
-from ..memory.storage import PROTECTED_MEDIA
+from ..memory.storage import PROTECTED_MEDIA, lock_media
 from ..scope import (
     eligible,
     in_model_context,
@@ -170,6 +168,9 @@ class MediaStore:
             nullcontext(transaction) if transaction else self._pool.acquire() as conn,
             conn.transaction(),
         ):
+            # Serialize capacity checks across all writers, including downloads.
+            # Otherwise concurrent inserts can both fit the same remaining space.
+            await lock_media(conn)
             # one statement settles the race: the first same-bytes put
             # inserts, every later one lands on the conflict path and
             # walks away with the existing id (and a fresh last_used_at)
@@ -379,11 +380,19 @@ class MediaStore:
         if total <= self.quota_bytes:
             return
         need = total - self.quota_bytes
-        evictable = await conn.fetchrow(
-            "SELECT COALESCE(SUM(size), 0) AS freeable FROM media_blobs"
-            " WHERE id <> $1"
-            f" AND id NOT IN ({PROTECTED_MEDIA})",
+        # Owner uploads are separate from mirrored chat attachments. Do not
+        # classify a blob under a retired key by comparing current blind tokens.
+        eligible_sql = f"""id <> $1 AND key_version=$2 AND origin_token <> $3
+            AND NOT EXISTS (SELECT 1 FROM whatsapp_messages WHERE media_id=media_blobs.id)
+            AND id NOT IN ({PROTECTED_MEDIA})"""
+        params = (
             media_id,
+            self._cipher.key_id,
+            self._cipher.blind_token("source", "whatsapp_upload"),
+        )
+        evictable = await conn.fetchrow(
+            f"SELECT COALESCE(SUM(size), 0) AS freeable FROM media_blobs WHERE {eligible_sql}",
+            *params,
         )
         if int(evictable["freeable"]) < need:
             raise MediaStoreFull("media storage is full — nothing unreferenced is left to remove")
@@ -395,12 +404,11 @@ class MediaStore:
             "  SELECT id FROM ("
             "    SELECT id, size,"
             "           SUM(size) OVER (ORDER BY last_used_at ASC, id ASC) AS running"
-            "    FROM media_blobs WHERE id <> $1"
-            f"    AND id NOT IN ({PROTECTED_MEDIA})"
-            "  ) ranked WHERE running - size < $2"
+            f"    FROM media_blobs WHERE {eligible_sql}"
+            "  ) ranked WHERE running - size < $4"
             ")"
             " DELETE FROM media_blobs WHERE id IN (SELECT id FROM doomed)",
-            media_id,
+            *params,
             need,
         )
         log.info("evicted %d bytes of media to fit the quota", need)

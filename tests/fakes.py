@@ -600,7 +600,10 @@ class FakeEventStore:
         meta=None,
         dedup_key=None,
         owner_chat=False,
+        save_original=None,
     ):
+        if save_original and (original := await save_original(None)):
+            payload = {**payload, "media_id": original.media_id}
         self.ingested.append({"source": source, "kind": kind, "payload": payload, "sender": sender})
         self.ingest_calls.append(
             {
@@ -630,6 +633,9 @@ class FakeEventStore:
 
     async def max_id(self) -> int:
         return max(self.events, default=0)
+
+    async def whatsapp_uploads(self, refs):
+        return [e for e in await self.recent_uploads() if e.payload.get("source_message") in refs]
 
     async def recent_uploads(self):
         return [event for event in self.events.values() if event.kind.startswith("shared_")]
@@ -694,6 +700,7 @@ class FakeMediaStore:
         width: int | None = None,
         height: int | None = None,
         duration_s: float | None = None,
+        transaction=None,
     ) -> MediaRef:
         if not data:
             raise ValueError("the media store refuses empty bytes")

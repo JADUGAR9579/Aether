@@ -105,9 +105,12 @@ and the most recent names without having to quote the file again. Aether checks
 numbers against the text it received. Reply to the file or name
 it with its extension if several schedules match. This works without semantic
 memory. The search preview is limited to 20,000 characters; scans and unsupported
-formats may have no readable text. A full store can leave only text, and old
-bytes may be evicted. Use **Forget** on the file event to remove its searchable
-record. This is separate from WhatsApp history and media quota cleanup.
+formats may have no readable text. A full store can leave only text. Older
+files on other channels can be evicted, but quota cleanup skips saved WhatsApp
+originals. If a new WhatsApp upload cannot fit, Aether warns you. Free space
+and quote it again to save the missing original if WhatsApp still has it.
+Use **Forget** on the owner upload to remove its searchable record and linked
+follow-ups. The original is released if no other upload or pending action needs it.
 
 ## Files from contacts
 
@@ -186,22 +189,26 @@ from any device. Aether keeps up to eight exchanges in memory for the
 current connection, including short excerpts of quoted text, your questions and its
 answers. Replying directly selects that thread. Otherwise Aether uses recent
 exchanges and can bring an earlier topic back when you name it. There’s no fixed
-phrase or time limit. Reconnecting or changing access clears this window. It
-does not keep file extracts or answers from saved-history lookups.
+phrase or time limit. Reconnecting or changing access clears this live window.
+It does not keep file extracts or answers from saved-history lookups.
 
 With memory on, Aether automatically encrypts and saves new, delivered text
 exchanges with you. It does not import old conversations from your phone.
 Try `/a Did we discuss enrollment numbers last week?` Aether can look up
-excerpts after restarting or reconnecting the same link. Quoted material, file lookups and answers based on
-imported WhatsApp history stay outside this archive. Your configured models
-may process questions and matching excerpts. Keyword search works without
-embeddings.
+excerpts after restarting or reconnecting the same link. With history allowed,
+Aether also saves an encrypted reminder of the question and which owner file
+you were discussing. It can resume a recent file discussion without another
+quote if the reasoning model identifies the subject and access still checks out.
+These reminders are not searchable chat messages. They do not store the quoted
+text, file extracts or generated answers. Imported history lookups are not saved
+as ordinary conversations. Your configured models may process questions and
+matching excerpts. Keyword search works without embeddings.
 
 A new link or memory access revision starts fresh. Pausing **Search history**
 in **Memory & Context** stops new saves and searches across channels but does
 not erase the archive. Use **Apps & Permissions → WhatsApp → Manage saved
 history → Conversations with Aether**
-to erase the conversation archive for all WhatsApp accounts. This does not
+to erase the conversation archive and file reminders for all WhatsApp accounts. This does not
 delete imported chats, uploads, decision traces or messages on your phone.
 
 For example, reply to a note with `/a what's this?`, then ask `/a how would
@@ -233,8 +240,10 @@ WhatsApp if a send fails or the outcome is uncertain.
 Only available history can be imported. Old commands never run. Missing
 pages, the 2 MiB initial history limit and resource pressure can leave gaps.
 Eligible attachments download automatically, one at a time, up to 20 MiB
-each within the shared encrypted file quota. View-once and disappearing
-messages are skipped. Your existing model and provider choices apply to
+each within the shared encrypted file quota. When storage fills, downloads
+pause rather than evict saved WhatsApp originals. Caption edits keep the file.
+View-once and disappearing messages are skipped. Revocation and expiry can
+still remove imported messages and their unshared attachments. Your existing model and provider choices apply to
 eligible messages and files, including transcription and image analysis.
 External providers may receive that content without a separate prompt.
 

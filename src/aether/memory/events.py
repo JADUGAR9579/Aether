@@ -383,6 +383,7 @@ class EventStore:
         dedup_key: str | None = None,
         owner_chat: bool = False,
         whatsapp=None,
+        save_original=None,
     ) -> IngestResult:
         if self.access is not None:
             rev, preferences = await self.access.read()
@@ -501,7 +502,13 @@ class EventStore:
                 dedup_tag,
             )
             if row is None:
+                if save_original is not None:
+                    return await self._retry_upload(conn, source, dedup_tag, save_original)
                 return IngestResult(stored=False, reason="duplicate")
+            # Commit the owner file and its reference together, never pinning a
+            # blob for a tombstone, interrupted analysis or rejected write.
+            if save_original is not None and (original := await save_original(conn)):
+                stored_payload["media_id"] = original.media_id
             event_id = row["id"]
             blob = self._cipher.encrypt_json(stored_payload, aad=f"events:payload_enc:{event_id}")
             sealed_meta_blob = self._cipher.encrypt_json(
@@ -558,6 +565,34 @@ class EventStore:
             with at_revision(rev):
                 self._spawn_enrichment(event_id, kind, stored_payload, when)
         return IngestResult(stored=True, reason="new", event_id=event_id)
+
+    async def _retry_upload(self, conn, source, tag, save_original):
+        """A fresh quote can supply missing bytes after the owner frees space."""
+        row = await conn.fetchrow(
+            "SELECT id, payload_enc, meta_enc, created_at FROM events "
+            "WHERE source_token=$1 AND dedup_mac=$2 FOR UPDATE",
+            self._cipher.blind_token("source", source),
+            tag,
+        )
+        if not row:
+            return IngestResult(False, "missing")
+        event = self._to_event(row)
+        if not visible_event(event) or event.source != source or event.kind not in UPLOAD_KINDS:
+            return IngestResult(False, "unavailable")
+        original = await save_original(conn)
+        old = event.payload.get("media_id")
+        if original and original.media_id != old:
+            if old and await conn.fetchval("SELECT 1 FROM media_blobs WHERE id=$1", old):
+                raise ValueError("The original file does not match this message.")
+            payload = {**event.payload, "media_id": original.media_id}
+            await conn.execute(
+                "UPDATE events SET payload_enc=$2 WHERE id=$1",
+                event.id,
+                self._cipher.encrypt_json(payload, aad=f"events:payload_enc:{event.id}"),
+            )
+            if self._index is not None and (indexed := self._index.get(event.id)):
+                self._index.upsert(replace(indexed, payload=payload))
+        return IngestResult(False, "duplicate", event.id)
 
     # -- write-time enrichment -----------------------------------------------
 
@@ -1047,6 +1082,25 @@ class EventStore:
         if self.whatsapp is None and self._index is not None and self._index.max_id:
             return self._index.max_id
         return await self._pool.fetchval("SELECT COALESCE(MAX(id), 0) FROM events")
+
+    async def whatsapp_uploads(self, refs):
+        """Resolve exact message bindings even outside the recent upload index."""
+        if not scope_key() or not refs:
+            return []
+        tags = [
+            tag
+            for ref in refs
+            for tag in self._cipher.dedup_tags(
+                b"dedup:" + json.dumps([scope_key(), f"owner-upload:{ref}"]).encode()
+            )
+        ]
+        rows = await self._pool.fetch(
+            "SELECT id, payload_enc, meta_enc, created_at FROM events "
+            "WHERE source_token=$1 AND dedup_mac=ANY($2::bytea[])",
+            self._cipher.blind_token("source", "whatsapp_upload"),
+            tags,
+        )
+        return [self._to_event(row) for row in rows]
 
     async def recent_uploads(self):
         """Only owner files in the current file scope, newest first."""

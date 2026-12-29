@@ -631,7 +631,7 @@ to the message catalog sentence. Off, every notification is the catalog sentence
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `storage_quota_mb` | `200` | Encrypted media in Postgres |
+| `storage_quota_mb` | `200` | Encrypted media in Postgres. Quota cleanup skips saved WhatsApp originals; free space in the panel if downloads pause. |
 | `image_provider` | `pollinations` | `pollinations`, `gemini`, or `none` |
 | `max_images_per_day` | `10` | |
 | `max_sandbox_jobs_per_day` | `20` | Frame extraction and video edits |
