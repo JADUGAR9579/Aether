@@ -735,6 +735,10 @@ class FakeMediaStore:
     async def get(self, media_id: int) -> MediaRecord | None:
         return self.rows.get(media_id)
 
+    async def read_original(self, media_id, **kwargs):
+        record = await self.get(media_id)
+        return record, "" if record else "missing"
+
     async def recent(self, limit: int = 8) -> list[MediaSummary]:
         ids = sorted(self.rows, reverse=True)[:limit]
         return [

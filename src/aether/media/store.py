@@ -246,16 +246,27 @@ class MediaStore:
         max_bytes: int | None = None,
         contact_check=None,
     ) -> MediaRecord | None:
-        """One blob opened, its last use refreshed. None means the caller
-        should say the plain words — gone, evicted, or unreadable all
-        read the same from the outside and never raise."""
+        record, _ = await self.read_original(
+            media_id, event_id=event_id, max_bytes=max_bytes, contact_check=contact_check
+        )
+        return record
+
+    async def read_original(
+        self,
+        media_id: int,
+        *,
+        event_id: int | None = None,
+        max_bytes: int | None = None,
+        contact_check=None,
+    ) -> tuple[MediaRecord | None, str]:
+        """Keep a failed access check distinct from absence and unreadable bytes."""
         row = await self._pool.fetchrow(
             "SELECT size, bytes_enc, meta_enc FROM media_blobs WHERE id = $1 AND ($2::bigint IS NULL OR size <= $2)",
             media_id,
             max_bytes,
         )
         if row is None:
-            return None
+            return None, "missing" if max_bytes is None else "unavailable"
         meta = self._meta(row, media_id)
         if (
             not meta
@@ -275,14 +286,14 @@ class MediaStore:
                 )
             )
         ):
-            return None
+            return None, "unavailable"
         try:
             data = self._cipher.decrypt_bytes(
                 row["bytes_enc"], aad=f"media:{AAD_COLUMN}:{media_id}"
             )
         except CryptoError:
-            log.warning("media %s is undecryptable — reading as no longer stored", media_id)
-            return None
+            log.warning("Could not read encrypted file contents.")
+            return None, "unreadable"
         await self._pool.execute(
             "UPDATE media_blobs SET last_used_at = now() WHERE id = $1",
             media_id,
@@ -290,16 +301,16 @@ class MediaStore:
         if meta.get("origin") == "whatsapp" and not await self.whatsapp.file_allowed(
             event_id, media_id
         ):
-            return None
+            return None, "unavailable"
         if meta.get("origin") == "contact_upload" and not await contact_check(event_id, media_id):
-            return None
+            return None, "unavailable"
         return MediaRecord(
             media_id=media_id,
             filename=str(meta.get("filename", "")),
             media_type=str(meta.get("media_type", "")),
             size=int(row["size"]),
             data=data,
-        )
+        ), ""
 
     async def stored(self, media_id):
         return await self._pool.fetchval(

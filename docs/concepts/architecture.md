@@ -318,7 +318,9 @@ encrypted store under a separate keyring.
 | `context.py` | Assembles the prompt context |
 | `views.py` | Structured views read off the resident index |
 | `focus.py` | One sealed working set per chat |
-| `conversation.py` | Rebuilds recent subjects from delivered exchanges before retrieval |
+| `conversation.py` | Selects a recent or recovered subject before retrieval |
+| `chat/discussions.py` | Indexes delivered pairs for private, bounded topic recovery |
+| `memory/discussions.py` | Validates annotations and reconstructs discussion state from available sources |
 | `recall.py` | Scoped objective, conversation and source lookup for owner turns |
 | `work.py` | Owner-confirmed objectives and revision checks, independent of job execution |
 | `conclusions.py` | Caches state-of-now answers with `as_of` and `valid_until` |
@@ -413,6 +415,28 @@ in the current upload scope, even outside the recent index. A missing source
 cannot contribute its archived question. A failed selector cannot silently
 choose an archived thread.
 
+When history is allowed, a local background task indexes up to 2,048 recent
+outgoing rows for the active chat. It keeps row IDs, flags and process-local
+hashes, not plaintext or model-generated profiles. On a cold start or missed
+update the next eligible turn refreshes the index. Word overlap, recent subjects
+and saved file links nominate candidates. The index is not a source: Aether
+reopens encrypted pairs, checks scope and filters missing uploads before model
+selection. This is bounded retrieval, not exhaustive semantic search. Explicit
+discussion search reads matching ordinary pairs only, not file turns. It uses
+the same owner-only guard as conversation search and never runs in a background
+job or bypasses the scoped work reader. Date filters belong to transcript search.
+
+The ordinary reply can include an optional discussion update. Aether keeps
+only verbatim owner excerpts for decisions, constraints, preferences, corrections
+and open questions. It validates result labels against the delivered text,
+recognizes simple lists even without an update, and binds exclusions and
+question resolutions to the prior exchange and displayed positions. At read
+time it folds the selected episodes in order. A newer list has its own numbering.
+Labels are context, not verified facts, a permission change or a monitoring
+request. Proposals are not shown in tool traces. File discussions use source
+references instead of ordinary annotations. No private topics are copied into
+shared work, vector memory or proactive jobs.
+
 Without a new file or direct reply, the configured reasoning model resolves
 references before lexical matching. It gets the current message and up to eight
 candidate subjects with bounded requests, delivered reply excerpts, file types
@@ -423,7 +447,10 @@ earlier request. No previous turn is permission to act.
 
 The selector has no tools and a ten-second timeout. It can continue a subject,
 compare two, start a new one, request file inspection or flag ambiguity. Invalid
-choices cannot open an arbitrary file. If the selector is unavailable, local
+choices cannot open an arbitrary file. For an unambiguous local detail check,
+Aether binds the read to the selected original, runs the normal policy and audit
+checks, and supplies the result once. An unavailable, mismatched or unreadable
+reference is not proof that the original was deleted. If the selector is unavailable, local
 matching can still use the live window, not restored WhatsApp pairs.
 
 The ordinary prompt keeps up to four recent exchanges and can include short

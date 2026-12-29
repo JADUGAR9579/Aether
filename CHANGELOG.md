@@ -8,6 +8,11 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Restart to enable discussion recall. With history allowed, the configured
+  reasoning model can receive bounded excerpts from older delivered exchanges
+  in the same chat. New annotations share their source's encryption and
+  deletion controls. No migration, new key or provider setting is needed.
+
 - Restart to enable WhatsApp file continuity for new conversations. With
   history allowed, recent encrypted file references and questions can be
   reused on the same link after reconnecting. No migration is needed. Quota
@@ -126,6 +131,10 @@ Notable changes to Aether are grouped by release. This project follows
   No new environment variables are required.
 
 ### Added
+
+- Owner chats can recover earlier discussions outside the live window. Aether
+  can keep a displayed shortlist, exclusions, decisions, corrections and open
+  questions with the exchange that introduced them.
 
 - Saved objectives, versioned drafts, reviewed methods, temporary handoffs and
   separately approved draft checks are available through the owner controls.
@@ -260,6 +269,10 @@ Notable changes to Aether are grouped by release. This project follows
   The **Saved priorities** card has been removed.
 
 ### Fixed
+
+- A failed original-file check no longer looks successful in Decision Traces
+  or implies eviction. Local detail checks use the selected owner upload and
+  do not offer a second inspection after an automatic check.
 
 - WhatsApp caption edits keep saved attachments and pending downloads. Edits
   in other chats no longer erase the owner's live discussion. Requoting a

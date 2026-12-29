@@ -204,6 +204,13 @@ text, file extracts or generated answers. Imported history lookups are not saved
 as ordinary conversations. Your configured models may process questions and
 matching excerpts. Keyword search works without embeddings.
 
+With history enabled, Aether can also look beyond the live window for earlier
+subjects, including saved file discussions. Ordinary delivered exchanges can
+carry notes about your decisions, corrections, open questions and exclusions
+from lists. These stay in this chat. Aether may miss a subject; naming it or
+replying to the source is more precise. A failed inspection does not mean the
+file was deleted.
+
 A new link or memory access revision starts fresh. Pausing **Search history**
 in **Memory & Context** stops new saves and searches across channels but does
 not erase the archive. Use **Apps & Permissions → WhatsApp → Manage saved

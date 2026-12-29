@@ -221,6 +221,27 @@ class SealedStore:
         return self._cipher.decrypt_json(blob, aad=f"{table}:{column}:{row_id}")
 
 
+_DISCUSSION_PAIRS = """SELECT d.id,d.payload_enc, q.id AS request_id, q.payload_enc AS request_enc
+ FROM chat_messages d LEFT JOIN LATERAL (
+   SELECT id,payload_enc FROM chat_messages
+   WHERE scope_token=d.scope_token AND exchange_token=d.exchange_token
+   AND direction='in' AND id<d.id ORDER BY id DESC LIMIT 1
+ ) q ON true WHERE d.scope_token=$1 AND d.direction='out' AND d.exchange_token IS NOT NULL """
+
+
+async def discussion_rows(
+    pool: asyncpg.Pool, token: bytes, *, after: int = 0, selected: list[int] | None = None
+) -> list[asyncpg.Record]:
+    """Scoped encrypted pairs; WhatsApp file reminders have no incoming row."""
+    if selected is not None:
+        return await pool.fetch(
+            _DISCUSSION_PAIRS + " AND d.id=ANY($2::bigint[]) ORDER BY d.id", token, selected
+        )
+    return await pool.fetch(
+        _DISCUSSION_PAIRS + " AND d.id>$2 ORDER BY d.id DESC LIMIT 2048", token, after
+    )
+
+
 # ---------------------------------------------------------------------------
 # the chunk rows the in-memory retrieval indexes are built from
 # ---------------------------------------------------------------------------

@@ -88,6 +88,7 @@ class Exchange:
     file_refs: tuple[str, ...] = ()
     subject: str = ""
     clarification: bool = False
+    episode: dict | None = None
 
     def matches(self, ref):
         return bool(ref) and ref in (self.request_id, self.reply_id)
@@ -136,6 +137,7 @@ class Sync:
         file_refs=(),
         subject="",
         clarification=False,
+        episode=None,
     ):
         if self._dialogue_revision != message.memory_revision:
             self.dialogue.clear()
@@ -154,6 +156,7 @@ class Sync:
                 file_refs,
                 subject,
                 clarification,
+                episode,
             )
         )
 
@@ -196,6 +199,7 @@ class Sync:
                 file_refs=t.files,
                 subject=t.subject,
                 clarification=t.clarification,
+                episode=t.episode,
             )
             for t in saved
             if t.key not in ids

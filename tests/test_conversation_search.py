@@ -241,3 +241,19 @@ def test_owner_calendar_beats_model_arithmetic_and_time_only_has_no_keywords():
     assert "query" not in align_chat_search(
         proposed, "What were we talking about on December 21 between 5:45 and 6:15 PM?", tz, now=now
     )
+
+
+@pytest.mark.integration
+async def test_explicit_discussion_search_only_for_scoped_owner_pairs(archive):
+    tools = registry(archive)
+    args = {"source": "discussion", "query": "Orion"}
+    with use_scope(HOME):
+        assert (await tools.execute_outcome("memory_search", args)).is_error
+        with use_origin(owner_message({"message_ids": ["current"]})):
+            found = await tools.execute_outcome("memory_search", args)
+            assert "Cedar" in found.message and "Lakeside" not in found.message
+            assert "orphan" not in found.message and "relinked" not in found.message
+            assert (
+                await tools.execute_outcome("memory_search", {**args, "end": "2026-01-01"})
+            ).is_error
+            assert (await tools.execute_outcome("memory_search", {**args, "event_id": 1})).is_error

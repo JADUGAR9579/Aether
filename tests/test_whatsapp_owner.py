@@ -1680,3 +1680,72 @@ async def test_forget_shared_owner_upload_frees_only_last_copy_and_tombstones(ch
     )
     await loop._tick()
     assert not await s.media.total_bytes()
+
+
+@pytest.mark.parametrize("chat", [True, False], indirect=True)
+async def test_old_result_set_and_correction_survive_cold_start(chat, db):
+    from aether.chat import ChatHistory
+    from aether.llm.types import ToolCall
+
+    wa, _, kit, _ = chat
+    loop = with_history(wa, kit, db)
+    answers = FakeProvider(
+        [
+            Turn(text="1. Maple\n2. Cypress"),
+            Turn(
+                tool_calls=[
+                    ToolCall(
+                        "a",
+                        "message__send",
+                        {
+                            "text": "Noted.",
+                            "discussion": {
+                                "exclude": [2],
+                                "correction": "only domestic",
+                                "preference": "invented",
+                            },
+                        },
+                    )
+                ]
+            ),
+            *[Turn(text="Okay") for _ in range(12)],
+            Turn(text="Maple"),
+            Turn(text="No context"),
+        ]
+    )
+    loop._providers = FakeRegistry(answers)
+    loop._planner = FakeProvider(
+        [
+            Turn(text='{"choice":"current","local":true}'),
+            *[Turn(text='{"choice":0,"local":false}') for _ in range(12)],
+            Turn(text='{"choice":1,"local":true}'),
+        ]
+    )
+
+    async def ask(key, text):
+        prefix = "/a " if wa.identity.owner == ACCOUNT else ""
+        await wa.sync.receive(wa.access, incoming(wa, key, prefix + text))
+        await loop._tick()
+        return "\n".join(m.text for m in answers.calls[-1][1])
+
+    await ask("first", "Show timber suppliers")
+    await ask("second", "Drop number two, only domestic")
+    assert wa.sync.dialogue[-1].episode == {
+        "from_list": "first",
+        "exclude": [2],
+        "correction": "only domestic",
+    }
+    for i in range(12):
+        await ask("filler" + str(i), "Change of subject")
+    await wa.stop()
+    await wa.resume_link()
+    loop._transcript = ChatHistory(db, wa.store.cipher)
+    context = await ask("back", "Which timber suppliers are left?")
+    assert (
+        "Cypress" in context
+        and "only domestic" in context
+        and '"excluded_item_numbers": [2]' in context
+    )
+    assert "invented" not in context and "Change of subject" not in context
+    assert await wa.sync.delete(wa.sync.owner_history_token()) > 0
+    assert "Cypress" not in await ask("forgot", "Which timber suppliers are left?")

@@ -22,6 +22,7 @@ from ..scope import (
     upload_scope,
     whatsapp_history_key,
 )
+from .discussions import DiscussionIndex
 from .search import TranscriptQuery
 
 
@@ -34,6 +35,7 @@ class ChatHistory:
         self._pool = pool
         self._cipher = cipher
         self._embedder = embedder
+        self.discussions = DiscussionIndex(pool, cipher)
 
     async def _embed(self, text, task):
         # Never publish private chat to the general event or vector indexes.
@@ -52,7 +54,9 @@ class ChatHistory:
             pass  # Keyword search does not depend on the embedding provider.
         return None
 
-    async def save_whatsapp(self, message, answer: str, *, subject="", clarification=False) -> None:
+    async def save_whatsapp(
+        self, message, answer: str, *, subject="", clarification=False, episode=None
+    ) -> None:
         """Only an ordinary, delivered owner exchange. Commit both halves together."""
         key = whatsapp_history_key()
         if (
@@ -88,9 +92,13 @@ class ChatHistory:
                 extra,
             )
             thread = {"subject": subject, "clarification": clarification}
+            if episode:
+                thread["episode"] = episode
             await self._insert(
                 conn, "whatsapp", "out", answer, key, message.message_id, None, {"thread": thread}
             )
+
+        self.discussions.maintain(key, "whatsapp")
 
     async def save_whatsapp_focus(self, message, exchange):
         """One delivered file turn. No searchable text, quote, receipt or generated answer."""
@@ -132,6 +140,8 @@ class ChatHistory:
                     }
                 },
             )
+
+        self.discussions.maintain(key, "whatsapp")
 
     async def whatsapp_window(self):
         """Recent eligible owner pairs for reference resolution, never generic history."""
@@ -181,6 +191,7 @@ class ChatHistory:
                     "exchange": data.get("exchange", ""),
                     "subject": thread.get("subject", ""),
                     "clarification": bool(thread.get("clarification")),
+                    **({"episode": thread["episode"]} if thread.get("episode") else {}),
                 }
             )
         return result
@@ -207,6 +218,9 @@ class ChatHistory:
             if exchange and direction == "out" and thread:
                 extra["thread"] = thread
             await self._insert(conn, surface, direction, text, key, exchange, at, extra)
+
+        if direction == "out" and exchange:
+            self.discussions.maintain(key, surface)
 
     async def _insert(self, conn, surface, direction, text, key, exchange, at, extra):
         row = await conn.fetchrow(

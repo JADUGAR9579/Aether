@@ -177,18 +177,24 @@ class ContactFiles:
         )
 
     async def open(self, params):
+        record, _ = await self.read_original(params)
+        return record
+
+    async def read_original(self, params):
+        """Check the supplied contact association before reading any file bytes."""
         media_id = params["media_id"]
         event_id = params.get("event_id")
         if event_id is None:
-            return await self.media.get(media_id)
+            return await self.media.read_original(media_id)
         if type(event_id) is not int or not 0 < event_id < 2**63:
-            return None
+            return None, "reference"
         for e in await self._messages(event_id):
             for f in _files(e):
                 if f.get("media_id") == media_id:
-                    record = await self.media.get(
+                    record, problem = await self.media.read_original(
                         media_id, event_id=event_id, contact_check=self.allowed
                     )
                     if record:
-                        return replace(record, filename=f.get("filename") or record.filename)
-        return None
+                        return replace(record, filename=f.get("filename") or record.filename), ""
+                    return None, problem
+        return None, "reference"

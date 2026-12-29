@@ -1066,3 +1066,15 @@ async def test_generate_image_delegates_to_the_generator() -> None:
     assert await kit.run("generate_image", {"prompt": "a red cat"}) == "made"
 
     assert generator.calls == [{"prompt": "a red cat"}]
+
+
+async def test_unverified_attachment_reference_is_not_a_success_or_deletion():
+    store = FakeMediaStore()
+    kept = await store.put(b"\xff\xd8\xfffixture", filename="photo.jpg", origin="telegram")
+    model = FakeProvider([Turn(text="A green leaf")])
+    tools = NativeKit(media=store, providers=FakeRegistry(model)).registry
+    bad = await tools.execute_outcome("media__view", {"media_id": kept.media_id, "event_id": 999})
+    assert bad.is_error and bad.status == "unavailable" and not bad.observations
+    assert "no longer stored" not in bad.message and not model.calls
+    good = await tools.execute_outcome("media__view", {"media_id": kept.media_id})
+    assert good.observations == ("A green leaf",)
