@@ -320,6 +320,9 @@ encrypted store under a separate keyring.
 | `focus.py` | One sealed working set per chat |
 | `conversation.py` | Selects a recent or recovered subject before retrieval |
 | `chat/discussions.py` | Indexes delivered pairs for private, bounded topic recovery |
+| `memory/topic_state.py` | Stores sealed source-linked topics and computes local semantic matches |
+| `memory/coordinator.py` | Allocates room for references, complete update blocks and recent dialogue |
+| `memory/topic_review.py` | Revalidates opt-in work previews and exposes only change versions to work review |
 | `memory/discussions.py` | Validates annotations and reconstructs discussion state from available sources |
 | `recall.py` | Scoped objective, conversation and source lookup for owner turns |
 | `work.py` | Owner-confirmed objectives and revision checks, independent of job execution |
@@ -415,7 +418,23 @@ in the current upload scope, even outside the recent index. A missing source
 cannot contribute its archived question. A failed selector cannot silently
 choose an archived thread.
 
-When history is allowed, a local background task indexes up to 2,048 recent
+With history allowed, a delivered pair can update one encrypted record in
+`discussion_topics` before the chat window rolls over. Each source receives
+an opaque topic token. The projection holds an extractive owner recap, current
+statements, source positions and search terms. It is bound to the chat, topic
+and latest delivery. Losing or changing either half invalidates the projection;
+a late refresh cannot restore it. File episodes retain source positions and terms from owner questions, not
+file extracts. New Telegram and Discord uploads carry a keyed message lookup
+token, separate from deduplication. Matching rechecks the decrypted scope,
+message and permission revision. Earlier files keep their recent lookup path. A failed projection never rolls back an otherwise valid delivery.
+
+Background maintenance revisits up to 32 unindexed deliveries per pass and
+computes semantic hints from the bundled English word vectors for recent
+recaps, locally, without a provider call. Matching combines word overlap,
+vector proximity and recency. It scans encrypted topic pages under a time
+budget, not an unlimited prompt or a guaranteed exhaustive search. Other
+languages can use text matches and the configured reasoning model. Separately,
+a local background task indexes up to 2,048 recent
 outgoing rows for the active chat. It keeps row IDs, flags and process-local
 hashes, not plaintext or model-generated profiles. On a cold start or missed
 update the next eligible turn refreshes the index. Word overlap, recent subjects
@@ -427,15 +446,27 @@ the same owner-only guard as conversation search and never runs in a background
 job or bypasses the scoped work reader. Date filters belong to transcript search.
 
 The ordinary reply can include an optional discussion update. Aether keeps
-only verbatim owner excerpts for decisions, constraints, preferences, corrections
-and open questions. It validates result labels against the delivered text,
+only verbatim owner excerpts for decisions, constraints, preferences, corrections,
+relationships and open questions. A correction can supersede only numbered
+statements from that subject; unrelated claims remain. It validates result labels against the delivered text,
 recognizes simple lists even without an update, and binds exclusions and
 question resolutions to the prior exchange and displayed positions. At read
 time it folds the selected episodes in order. A newer list has its own numbering.
 Labels are context, not verified facts, a permission change or a monitoring
 request. Proposals are not shown in tool traces. File discussions use source
-references instead of ordinary annotations. No private topics are copied into
-shared work, vector memory or proactive jobs.
+references instead of ordinary annotations. The model uses the existing
+interfaces: select focus with the resolver, recall via discussion search,
+request paired excerpts with `episodes`, propose updates on delivery, and
+reopen evidence with the authorized file or document reader. No model gets
+direct database writes or access to another private chat.
+
+With handoff consent the authenticated owner can review a bounded text-only
+recap in Tasks. Confirmation rechecks the chat session, topic version and
+access revision. Saving creates a separate editable panel objective; deletion
+of the transcript invalidates its source link but not this owner-approved copy.
+Sharing requires its own short-lived reviewed handoff. The attention queue
+can compare version numbers for linked work, not read the private thread or
+silently update the objective. Redirecting the objective removes the link.
 
 Without a new file or direct reply, the configured reasoning model resolves
 references before lexical matching. It gets the current message and up to eight
@@ -445,7 +476,8 @@ filter or exclude, not proof of authenticity or availability. A direct reply
 can supply the missing object of the last clarification without restarting the
 earlier request. No previous turn is permission to act.
 
-The selector has no tools and a ten-second timeout. It can continue a subject,
+The selector has no tools. After a ten-second timeout it can retry once
+with shorter candidates and the same numbering for up to five seconds. It can continue a subject,
 compare two, start a new one, request file inspection or flag ambiguity. Invalid
 choices cannot open an arbitrary file. For an unambiguous local detail check,
 Aether binds the read to the selected original, runs the normal policy and audit
@@ -453,12 +485,13 @@ checks, and supplies the result once. An unavailable, mismatched or unreadable
 reference is not proof that the original was deleted. If the selector is unavailable, local
 matching can still use the live window, not restored WhatsApp pairs.
 
-The ordinary prompt keeps up to four recent exchanges and can include short
+The ordinary prompt adjusts dialogue to the available message slots and estimated
+token budget, with space for short
 excerpts of older owner messages on the selected subject. Newer corrections
 take precedence. A local file follow-up skips general background search. When
 more evidence is needed, prior owner wording can narrow automatic retrieval;
 explicit searches remain available. Subject links do not enter the shared
-rewrite cache. There is no additional database or summary copy to forget.
+rewrite cache. Topic snapshots follow source deletion automatically.
 
 With `memory.query_pipeline` enabled, keyword and optional semantic retrieval
 share that topic. For each turn Aether considers up to 100 recent in-memory
@@ -1101,7 +1134,7 @@ records each version in `schema_migrations`.
 | Table group | Tables |
 | --- | --- |
 | Memory | `events`, `identities`, `identity_handles`, `entity_notes`, `memory_chunks`, `chat_messages` |
-| Structured memory | `commitments`, `alerts`, `alert_notifications`, `commitment_reminders`, `facts`, `summaries`, `focus`, `work_items`, `conclusions`, `deliveries` |
+| Structured memory | `discussion_topics`, `commitments`, `alerts`, `alert_notifications`, `commitment_reminders`, `facts`, `summaries`, `focus`, `work_items`, `conclusions`, `deliveries` |
 | Trust | `audit_log`, `pending_approvals`, `decision_traces` |
 | Automation | `scheduled_actions`, `routines_legacy`, `proactive_tasks`, `daily_counters` |
 | Configuration | `config_overrides`, `app_secrets` |

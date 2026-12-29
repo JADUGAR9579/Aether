@@ -207,7 +207,13 @@ matching excerpts. Keyword search works without embeddings.
 With history enabled, Aether can also look beyond the live window for earlier
 subjects, including saved file discussions. Ordinary delivered exchanges can
 carry notes about your decisions, corrections, open questions and exclusions
-from lists. These stay in this chat. Aether may miss a subject; naming it or
+from lists. The encrypted recap stays in this chat. Aether can use local
+word similarity to find an earlier topic and read the underlying exchanges.
+With handoffs enabled, **Tasks → Ongoing work → Start from a discussion**
+lets you review and edit an excerpt from a connected private chat before
+saving a separate objective. This does not send it anywhere. Forget saved
+work separately. Later activity can be flagged in work review without
+showing the new chat text. Aether may miss a subject; naming it or
 replying to the source is more precise. A failed inspection does not mean the
 file was deleted.
 

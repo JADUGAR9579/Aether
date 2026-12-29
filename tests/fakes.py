@@ -634,6 +634,9 @@ class FakeEventStore:
     async def max_id(self) -> int:
         return max(self.events, default=0)
 
+    async def owner_uploads(self, refs):
+        return [e for e in await self.recent_uploads() if e.meta.get("source_message") in refs]
+
     async def whatsapp_uploads(self, refs):
         return [e for e in await self.recent_uploads() if e.payload.get("source_message") in refs]
 

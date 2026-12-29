@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..counters import DailyCounters, today
-from ..memory import delegation, handoffs
+from ..memory import delegation, handoffs, topic_review
 from ..memory.storage import (
     attention_promises,
     attention_state,
@@ -174,6 +174,15 @@ async def collect(conn, store, state, rev, now, connected):
         key = row["id"]
         body = store.decode(row, PANEL)
         title = body["title"]
+        if version := await topic_review.changed(store, conn, rev, body.get("topic")):
+            add(
+                f"{key}:topic:{version}",
+                "update",
+                title,
+                "The original discussion changed. Review it before updating this objective.",
+                3,
+                eligible=False,
+            )
         for kind, ref in body["links"]:
             if kind == "commitment":
                 linked.setdefault(ref, title)

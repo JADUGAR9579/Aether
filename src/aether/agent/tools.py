@@ -1254,7 +1254,10 @@ def register_native_tools(
             if not index:
                 return ToolOutcome.unavailable("Discussion search isn't available here.")
             block = await index.search(
-                query, exclude=set(origin.reference.get("message_ids", [])), limit=limit
+                query,
+                exclude=set(origin.reference.get("message_ids", [])),
+                limit=limit,
+                episodes=params.get("episodes", False),
             )
             if not block:
                 return ToolOutcome.empty("No matching discussion notes here.")
@@ -1474,6 +1477,8 @@ def register_native_tools(
     async def prepare_search(ready: PreparedCall) -> None:
         args = ready.arguments
         dates = args.get("start") or args.get("end")
+        if "episodes" in args and args.get("source") != "discussion":
+            raise FieldError("episodes", "Choose discussion search to read topic exchanges.")
         if dates and args.get("source") in ("memory", "discussion"):
             raise FieldError("source", "Date filters apply only to conversation search.")
         if "event_id" in args:
@@ -1976,6 +1981,10 @@ def register_native_tools(
                         "type": "string",
                         "enum": ["auto", "conversation", "memory", "discussion"],
                         "description": "default auto; conversation for dated chat history, discussion for earlier topics, decisions, lists and exclusions in this chat",
+                    },
+                    "episodes": {
+                        "type": "boolean",
+                        "description": "Only for discussion: read the latest paired owner and assistant excerpts behind each matching topic instead of its recap.",
                     },
                     "start": {
                         "type": "string",

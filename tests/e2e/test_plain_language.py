@@ -941,3 +941,52 @@ def test_tasks_manage_responsibilities_and_show_private_delivery(page, live_serv
     useful = delivery.get_by_role("button", name="Useful", exact=True)
     useful.click()
     useful.wait_for(state="detached")
+
+
+def test_discussion_preview_is_editable_and_never_saves_on_open(page, live_server, token):
+    page.add_init_script(f"localStorage.setItem('aether_token', '{token}')")
+    changes = []
+
+    def work(route):
+        reply = route.fetch()
+        route.fulfill(response=reply, json={**reply.json(), "can_review_topics": True})
+
+    def submit(route):
+        if route.request.method != "POST":
+            return route.fallback()
+        changes.append(route.request.post_data_json)
+        route.fulfill(
+            status=409,
+            json={"detail": "Work or access changed. Refresh and review before trying again."},
+        )
+
+    page.route("**/api/work", work)
+    page.route("**/api/work/*", submit)
+    page.route(
+        "**/api/work/topics",
+        lambda route: route.fulfill(
+            json={
+                "choices": [
+                    {"plain": "Telegram", "text": "Arrange the meeting", "review": "a" * 64}
+                ],
+                "access_revision": 1,
+            }
+        ),
+    )
+    page.goto(f"{live_server}/#/tasks")
+    region = page.get_by_role("region", name="Ongoing work")
+    region.get_by_role("button", name="Start from a discussion").click()
+    region.get_by_role("button", name="Review as work").click()
+    assert region.get_by_label("Objective", exact=True).input_value() == "Arrange the meeting"
+    region.get_by_label("Title", exact=True).fill("Planning")
+    region.get_by_label("Objective", exact=True).fill("Choose a date")
+    assert not changes
+    _scan(region.inner_text(), "topic review")
+    region.get_by_role("button", name="Confirm change").click()
+    region.get_by_text("Work or access changed.", exact=False).wait_for()
+    assert (
+        len(changes) == 1
+        and changes[0]["objective"] == "Choose a date"
+        and changes[0]["topic_review"] == "a" * 64
+    )
+    assert "Arrange the meeting" not in region.inner_text()

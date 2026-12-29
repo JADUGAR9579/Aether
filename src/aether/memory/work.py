@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from ..origin import OriginKind, current_origin
 from ..scope import AccessChanged, in_model_context, require_access, work_key
-from . import delegation, handoffs, methods, outputs
+from . import delegation, handoffs, methods, outputs, topic_review
 from .access import revision
 from .focus import Focus
 from .lexical import tokenize
@@ -111,6 +111,7 @@ class WorkChange(BaseModel):
     output: int = Field(default=0, ge=0, lt=2**63)
     version: int = Field(default=0, ge=0, le=8)
     draft: Annotated[str, StringConstraints(strip_whitespace=False, max_length=8192)] = ""
+    topic_review: str = Field(default="", pattern="^[0-9a-f]{64}$|^$")
     review: str = Field(default="", pattern="^[0-9a-f]{64}$|^$")
     endpoint: Literal["telegram", "discord", "whatsapp", ""] = ""
     destination: Literal["owner-panel", ""] = ""
@@ -149,6 +150,8 @@ class WorkChange(BaseModel):
             if self.action == "handoff":
                 required.add("review")
         allowed = required.copy()
+        if self.action == "start":
+            allowed.add("topic_review")
         if self.action in ("start", "redirect"):
             allowed.update(("constraints", "success", "next_step"))
         if self.action in ("progress", "resume"):
@@ -382,6 +385,7 @@ class WorkStore:
             raise AccessChanged
         return {
             "items": items,
+            **({"can_review_topics": True} if home is None and endpoints else {}),
             "enabled": enabled,
             "access_revision": rev,
             "cursor": items[-1]["id"] if len(rows) > limit else None,
@@ -429,6 +433,12 @@ class WorkStore:
             status = "active"
             if action == "start":
                 body = {"home": home or PANEL, "title": edit.title, "links": []}
+                if edit.topic_review:
+                    if home is not None:
+                        raise AccessChanged
+                    body["topic"] = await topic_review.confirm(
+                        self, conn, rev, prefs, edit.topic_review
+                    )
             else:
                 rows = await work_rows(
                     conn, self.owners, self.homes(home) if home else None, item=key
@@ -476,7 +486,7 @@ class WorkStore:
                 )
             elif action in ("start", "redirect"):
                 if action == "redirect":
-                    for field in ("confirmed", "method", "previous_method", "muted"):
+                    for field in ("confirmed", "method", "previous_method", "muted", "topic"):
                         body.pop(field, None)
                 body.update(
                     objective=edit.objective,

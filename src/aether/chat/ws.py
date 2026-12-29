@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import math
 from datetime import datetime
 from typing import Any
@@ -250,6 +251,20 @@ class ChatHistory:
             blob,
             row["id"],
         )
+
+        if direction == "out" and key and exchange and not extra.get("thread", {}).get("failed"):
+            root = (extra.get("file_focus") or extra.get("thread") or {}).get("subject") or exchange
+            try:
+                async with conn.transaction():
+                    await self.discussions.topics.record(
+                        conn, key, surface, row["id"], root, self.discussions._open
+                    )
+            except AccessChanged:
+                raise
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Topic projection skipped; the delivered transcript remains available."
+                )
 
     async def recent(self, limit: int = 50, *, scoped: bool = False) -> list[dict[str, Any]]:
         key = scope_key()

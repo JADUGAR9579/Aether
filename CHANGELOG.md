@@ -8,6 +8,12 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Restart Aether to apply migration `047_discussion_topics`. It adds encrypted
+  per-chat topics and source links. With history allowed, eligible earlier
+  exchanges are indexed incrementally. No new provider, switch or key is
+  needed. Existing privacy choices still apply. Work saved from a reviewed
+  excerpt is independent: forget it separately from the chat.
+
 - Restart to enable discussion recall. With history allowed, the configured
   reasoning model can receive bounded excerpts from older delivered exchanges
   in the same chat. New annotations share their source's encryption and
@@ -131,6 +137,15 @@ Notable changes to Aether are grouped by release. This project follows
   No new environment variables are required.
 
 ### Added
+
+- Conversation memory now keeps source-linked recaps, relationship notes,
+  decisions and corrections beyond the recent window. Local word vectors
+  help find earlier discussions. Aether can read the underlying exchanges
+  and explain which kinds of context contributed to a reply.
+- With handoffs permitted, **Tasks → Ongoing work → Start from a discussion**
+  opens editable excerpts from connected private chats. Only confirmed work
+  can be shared through a separate handoff. With work review active, a later
+  change can appear in the queue without disclosing the new message.
 
 - Owner chats can recover earlier discussions outside the live window. Aether
   can keep a displayed shortlist, exclusions, decisions, corrections and open
@@ -269,6 +284,12 @@ Notable changes to Aether are grouped by release. This project follows
   The **Saved priorities** card has been removed.
 
 ### Fixed
+
+- New Telegram and Discord attachments can be reopened by source message
+  beyond the recent file window, including multiple files from one message.
+- A weak reference in a new request is less likely to carry over a previous
+  attachment if topic selection times out. An unread saved quote can receive
+  one authorized original check before Aether answers.
 
 - A failed original-file check no longer looks successful in Decision Traces
   or implies eviction. Local detail checks use the selected owner upload and

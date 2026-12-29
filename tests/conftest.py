@@ -22,7 +22,7 @@ E2E_ENABLED = os.environ.get("AETHER_TEST_E2E", "") == "1"
 _TABLES = (
     "whatsapp_prompts, whatsapp_messages, whatsapp_sync, whatsapp_keys, whatsapp_links, "
     "audit_pending, audit_log, write_operations, pending_approvals, events, identities, identity_handles, "
-    "entity_notes, chat_messages, scheduled_actions, routines_legacy, decision_traces, "
+    "entity_notes, chat_messages, discussion_topics, scheduled_actions, routines_legacy, decision_traces, "
     "config_overrides, oauth_tokens, app_secrets, memory_chunks, daily_counters, "
     "workbench_transfers, workbench_minutes, proactive_tasks, media_blobs, "
     "processed_updates, provider_connections, provider_oauth_states, "

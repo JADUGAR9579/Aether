@@ -128,6 +128,7 @@ class InboundMessage:
     # A quoted file belongs to the previous message, not to this upload.
     reply_file: Attachment | None = field(default=None, repr=False)
     reply_file_context: str = field(default="", repr=False)
+    reply_unread: bool = False
     reply_media_ids: frozenset[int] = field(default=frozenset(), repr=False)
     unavailable: Literal["", "message", "file"] = ""
     sent_at: datetime | None = None

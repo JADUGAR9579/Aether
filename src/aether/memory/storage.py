@@ -1403,3 +1403,92 @@ async def event_announced(conn, event_id):
         OR EXISTS(SELECT 1 FROM commitments c JOIN commitment_reminders r ON r.commitment_id=c.id WHERE c.source_event_id=$1)""",
         event_id,
     )
+
+
+async def bind_episode(conn, scope, topic, delivery):
+    """Bind both halves. An orphan is not an episode; file-focus is checked by the caller."""
+    row = await conn.fetchrow(_DISCUSSION_PAIRS + " AND d.id=$2", scope, delivery)
+    if not row:
+        return None
+    ids = [delivery]
+    if row["request_id"]:
+        ids.append(row["request_id"])
+    bound = await conn.fetch(
+        """UPDATE chat_messages SET topic_token=$1
+        WHERE id=ANY($2::bigint[]) AND scope_token=$3 AND topic_token IS NULL RETURNING id""",
+        topic,
+        ids,
+        scope,
+    )
+    if len(bound) != len(ids):
+        raise ValueError("An exchange already belongs to another topic.")
+    return row
+
+
+async def topic_state(conn, scope, topic):
+    return await conn.fetchrow(
+        "SELECT last_id,state_enc FROM discussion_topics WHERE scope_token=$1 AND topic_token=$2 FOR UPDATE",
+        scope,
+        topic,
+    )
+
+
+async def save_topic(conn, scope, topic, last_id, blob, version):
+    await conn.execute(
+        """INSERT INTO discussion_topics (scope_token,topic_token,last_id,state_enc,key_version)
+        VALUES ($1,$2,$3,$4,$5) ON CONFLICT(scope_token,topic_token) DO UPDATE
+        SET last_id=excluded.last_id,state_enc=excluded.state_enc,key_version=excluded.key_version
+        WHERE discussion_topics.last_id <= excluded.last_id""",
+        scope,
+        topic,
+        last_id,
+        blob,
+        version,
+    )
+
+
+async def topic_page(pool, scope, before, limit=128):
+    return await pool.fetch(
+        """SELECT topic_token,last_id,state_enc FROM discussion_topics
+        WHERE scope_token=$1 AND last_id<$2 ORDER BY last_id DESC LIMIT $3""",
+        scope,
+        before,
+        limit,
+    )
+
+
+async def refresh_topic(conn, scope, topic, last_id, blob, version):
+    # A concurrent deletion or a newer episode must win over background work.
+    await conn.execute(
+        """UPDATE discussion_topics SET state_enc=$4,key_version=$5
+        WHERE scope_token=$1 AND topic_token=$2 AND last_id=$3""",
+        scope,
+        topic,
+        last_id,
+        blob,
+        version,
+    )
+
+
+async def unindexed_pairs(pool, scope, after):
+    return await pool.fetch(
+        _DISCUSSION_PAIRS
+        + """ AND d.id>$2 AND d.topic_token IS NULL
+        ORDER BY d.id LIMIT 32""",
+        scope,
+        after,
+    )
+
+
+async def bound_pairs(conn, scope, token):
+    return await conn.fetch(
+        _DISCUSSION_PAIRS + """ AND d.topic_token=$2 ORDER BY d.id""", scope, token
+    )
+
+
+async def topic_version(conn, scope, token):
+    return await conn.fetchval(
+        "SELECT last_id FROM discussion_topics WHERE scope_token=$1 AND topic_token=$2",
+        scope,
+        token,
+    )

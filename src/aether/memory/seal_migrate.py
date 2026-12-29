@@ -44,6 +44,7 @@ from .db import create_pool
 from .entities import normalize_handle
 from .events import canonical_payload
 from .storage import KEY_VERSION, operation_tokens, retoken_whatsapp
+from .uploads import upload_token
 
 log = logging.getLogger("aether.memory.seal")
 
@@ -519,13 +520,14 @@ async def _retoken_event(conn: asyncpg.Connection, cipher: Cipher, row: asyncpg.
     source = str(meta.get("source", ""))
     kind = str(meta.get("kind", ""))
     await conn.execute(
-        "UPDATE events SET source_token = $1, dedup_mac = $2 WHERE id = $3",
+        "UPDATE events SET source_token = $1, dedup_mac = $2, upload_token=$4 WHERE id = $3",
         cipher.blind_token("source", source),
         cipher.dedup_mac(b"dedup:" + meta["extra"]["identity"].encode())
         if (source == "whatsapp" or meta.get("extra", {}).get("scope"))
         and meta.get("extra", {}).get("identity")
         else cipher.dedup_mac(canonical_payload(kind, payload)),
         row["id"],
+        upload_token(cipher, source, kind, meta.get("extra", {})),
     )
     return True
 
@@ -558,7 +560,7 @@ async def _retoken_chat(conn: asyncpg.Connection, cipher: Cipher, row: asyncpg.R
     except CryptoError:
         return False
     await conn.execute(
-        "UPDATE chat_messages SET surface_token = $1, scope_token=CASE WHEN scope_token IS NULL THEN NULL ELSE $3::bytea END, exchange_token=$4 WHERE id = $2",
+        "UPDATE chat_messages SET topic_token=NULL, surface_token = $1, scope_token=CASE WHEN scope_token IS NULL THEN NULL ELSE $3::bytea END, exchange_token=$4 WHERE id = $2",
         cipher.blind_token("source", str(payload.get("surface", ""))),
         row["id"],
         cipher.blind_token("chat.scope", payload["scope"]) if payload.get("scope") else None,

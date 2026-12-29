@@ -1749,3 +1749,74 @@ async def test_old_result_set_and_correction_survive_cold_start(chat, db):
     assert "invented" not in context and "Change of subject" not in context
     assert await wa.sync.delete(wa.sync.owner_history_token()) > 0
     assert "Cypress" not in await ask("forgot", "Which timber suppliers are left?")
+
+
+async def test_unread_quote_retries_only_the_bound_original(chat, db):
+    from test_native_tools import NativeKit
+
+    from aether.llm.types import VideoBlock
+
+    wa, bridge, kit, _ = chat
+    loop = with_history(wa, kit, db)
+    loop._events, loop._media = wa.sync.events, wa.sync.media
+    vision = FakeProvider([Turn(text=""), Turn(text="An empty stage.")])
+    models = FakeRegistry(vision)
+    loop._attachments = AttachmentProcessor(models, loop._events, media=loop._media)
+    loop._tools = NativeKit(
+        events=loop._events, media=loop._media, providers=models, surfaces=loop._surfaces
+    ).registry
+    answer = FakeProvider([Turn(text="An empty stage.")])
+    loop._providers = FakeRegistry(answer)
+    loop._planner = FakeProvider([])
+    bridge.data = b"....ftypisom" + b"example" * 25
+    await wa.sync.receive(
+        wa.access,
+        incoming(
+            wa,
+            "check",
+            "What is this?",
+            reply_id="movie",
+            reply_author=wa.identity.owner,
+            quote={"file": file(bridge.data, filename="demo.mp4", media_type="video/mp4")},
+        ),
+    )
+    await loop._tick()
+    assert len(vision.calls) == 2
+    block = next(b for b in vision.calls[1][1][0].blocks if isinstance(b, VideoBlock))
+    assert base64.b64decode(block.data_b64) == bridge.data
+    assert "An empty stage." in "\n".join(m.text for m in answer.calls[-1][1])
+
+
+async def test_unresolved_restored_file_never_offers_unrelated_actions(chat, db):
+    wa, bridge, kit, _ = chat
+    loop = with_history(wa, kit, db)
+    loop._events, loop._media = wa.sync.events, wa.sync.media
+    vision = FakeRegistry(FakeProvider([Turn(text="A stage.")]))
+    loop._attachments = AttachmentProcessor(vision, loop._events, media=loop._media)
+    answer = FakeProvider([Turn(text="A stage."), Turn(text="Do you mean the recording?")])
+    loop._providers = FakeRegistry(answer)
+
+    class Offline:
+        async def complete(self, *args, **kwargs):
+            raise TimeoutError
+
+    loop._planner = Offline()
+    bridge.data = b"....ftypisom" + b"example" * 25
+    await wa.sync.receive(
+        wa.access,
+        incoming(
+            wa,
+            "check",
+            "What is this?",
+            reply_id="movie",
+            reply_author=wa.identity.owner,
+            quote={"file": file(bridge.data, filename="demo.mp4", media_type="video/mp4")},
+        ),
+    )
+    await loop._tick()
+    await wa.stop()
+    await wa.resume_link()
+    await wa.sync.receive(wa.access, incoming(wa, "next", "What is in the background?"))
+    await loop._tick()
+    assert len(answer.calls) == 2
+    assert {spec.name for spec in answer.calls[-1][2]} == {"message__send", "message__ask"}

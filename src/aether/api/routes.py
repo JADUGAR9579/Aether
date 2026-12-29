@@ -1358,6 +1358,25 @@ async def list_work(request: Request, cursor: UUID | None = None):
     return await _work(request, cursor=cursor)
 
 
+@router.get("/api/work/topics")
+async def review_topics(request: Request):
+    from fastapi.responses import JSONResponse
+
+    from ..memory.topic_review import preview
+
+    headers = {"Cache-Control": "no-store"}
+    if not _authorized(request, None):
+        raise HTTPException(401, "Sign in to review discussions.", headers=headers)
+    try:
+        return JSONResponse(await preview(request.app.state.work), headers=headers)
+    except AccessChanged:
+        raise HTTPException(
+            409,
+            "Check your memory permissions and refresh before reviewing discussions.",
+            headers=headers,
+        ) from None
+
+
 @router.get("/api/work/choices")
 async def work_choices(request: Request, outputs: bool = False):
     # Resolve labels on demand from the same owner views. Never pin a file

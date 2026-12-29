@@ -32,7 +32,7 @@ import asyncpg
 
 from ..authz.audit import AuditLog
 from ..config import ContactsConfig
-from ..scope import in_model_context, require_access, scope_key, visible_event
+from ..scope import current_scope, in_model_context, require_access, scope_key, visible_event
 from ..whatsapp_identity import contact, phone
 from .access import at_revision, revision
 from .commitments import OPEN, Commitment, Commitments
@@ -51,7 +51,7 @@ from .facts import OWNER_LABELS, Facts
 from .indexes import IndexedEvent, MemoryIndex, decode_event_row, decode_extra
 from .mail import MAIL_KIND, MAIL_SOURCE, parse_addresses, sent_body
 from .storage import guard_write
-from .uploads import UPLOAD_KINDS
+from .uploads import UPLOAD_KINDS, upload_token
 
 if TYPE_CHECKING:
     from .vectors import VectorMemory
@@ -489,8 +489,8 @@ class EventStore:
                 return IngestResult(stored=False, reason="forgotten")
             row = await conn.fetchrow(
                 "INSERT INTO events (payload_enc, meta_enc, key_version,"
-                " source_token, dedup_mac)"
-                " VALUES ($1, $2, $3, $4, $5)"
+                " source_token, dedup_mac, upload_token)"
+                " VALUES ($1, $2, $3, $4, $5,$6)"
                 " ON CONFLICT (source_token, dedup_mac)"
                 " WHERE source_token IS NOT NULL AND dedup_mac IS NOT NULL"
                 " DO NOTHING"
@@ -500,6 +500,7 @@ class EventStore:
                 self._cipher.key_id,
                 self._cipher.blind_token("source", source),
                 dedup_tag,
+                upload_token(self._cipher, source, kind, extra),
             )
             if row is None:
                 if save_original is not None:
@@ -1082,6 +1083,27 @@ class EventStore:
         if self.whatsapp is None and self._index is not None and self._index.max_id:
             return self._index.max_id
         return await self._pool.fetchval("SELECT COALESCE(MAX(id), 0) FROM events")
+
+    async def owner_uploads(self, refs):
+        scope = current_scope()
+        if not scope or scope.surface not in ("telegram", "discord") or not refs:
+            return []
+        tags = [
+            self._cipher.blind_token("upload.message", json.dumps([scope.surface, scope.key, ref]))
+            for ref in refs
+        ]
+        rows = await self._pool.fetch(
+            "SELECT id,payload_enc,meta_enc,created_at FROM events WHERE upload_token=ANY($1::bytea[]) ORDER BY id DESC",
+            tags,
+        )
+        return [
+            event
+            for row in rows
+            if (event := self._to_event(row)).source == scope.surface
+            and event.kind in UPLOAD_KINDS
+            and event.meta.get("scope") == scope.key
+            and event.meta.get("source_message") in refs
+        ]
 
     async def whatsapp_uploads(self, refs):
         """Resolve exact message bindings even outside the recent upload index."""

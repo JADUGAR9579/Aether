@@ -81,6 +81,7 @@ from ..memory.conversation import (
 from ..memory.conversation import (
     resolve as resolve_conversation,
 )
+from ..memory.coordinator import ContextCoordinator
 from ..memory.deliveries import FAILED, Deliveries
 from ..memory.entities import Entities, Sender
 from ..memory.events import Event, EventStore, listed_contact
@@ -2162,7 +2163,7 @@ class AgentLoop:
             try:
                 if self._attachments:
                     async with asyncio.timeout(self._config.agent.turn_timeout_seconds):
-                        context, unsaved, media_id = await self._attachments.read_quote(
+                        context, unsaved, media_id, unread = await self._attachments.read_quote(
                             message.reply_file,
                             message,
                             retained_only=bool(message.memory_revision),
@@ -2175,6 +2176,7 @@ class AgentLoop:
                             unavailable="",
                             reply_file=None,
                             reply_file_context=context,
+                            reply_unread=unread,
                             reply_media_ids=frozenset({media_id}) if media_id else frozenset(),
                         )
             except Exception:
@@ -3797,6 +3799,8 @@ class AgentLoop:
             and (not messages[0].whatsapp or whatsapp_history_key())
             and self._permitted_reference("history")
         )
+        coordinator = ContextCoordinator(self._config.memory.pack_token_budget)
+        discussion_source = ""
         proposed_episode = None
         outcome_tools = outcome_specs(solicited=bool(messages), discussion=allow_discussion)
         offered_outcomes = {spec.name for spec in outcome_tools}
@@ -3927,11 +3931,17 @@ class AgentLoop:
                         if conversation.semantic:
                             exchanges = candidates
                         else:
+                            # A dropped restored file is not a reason to seek another
+                            # source or propose a new capture. Clarify if the live
+                            # window cannot independently resolve the same object.
+                            restored_files = conversation.files
                             # Without a valid semantic selection, never guess from archived chat.
                             turns = delivered_exchanges(rows, exchanges, message.message_id)
                             conversation, _ = await resolve_conversation(
                                 message, turns, uploads=uploads
                             )
+                            if restored_files and conversation.files != restored_files:
+                                conversation = Conversation(local=True, ambiguous=True)
                 # An owner statement can supply context without an answer, but
                 # provider failures never become the active subject or dialogue.
                 failed = {r["exchange"] for r in rows if r.get("failed") and r.get("exchange")}
@@ -4161,13 +4171,14 @@ class AgentLoop:
                 older := conversation.compact()
             ):
                 head = (head + "\n" + older).strip()
-            if (
-                allow_discussion
-                and not (
-                    read and (read.work_revision or read.ambiguity or read.comparison or read.gaps)
-                )
-                and (notes := conversation.notes())
-            ):
+            notes, discussion_source = coordinator.allocate(
+                conversation,
+                allow=allow_discussion,
+                read=read,
+                head=head,
+                request=messages[0].text if messages else "",
+            )
+            if notes:
                 head = (head + "\n" + notes).strip()
             if head:
                 history.append(Message.user(f"[working context]\n{head}"))
@@ -4257,8 +4268,14 @@ class AgentLoop:
                 available = _MAX_HISTORY_CHARS - sum(len(m.text) for m in history)
                 room = max(1000, available)
                 slots = min(8, _MAX_HISTORY_MESSAGES - len(history))
+                if allow_discussion:
+                    room, slots = coordinator.dialogue(
+                        history, _MAX_HISTORY_MESSAGES - len(history), room
+                    )
                 if private_chat:
-                    exchanges = dialogue_window(messages[0], exchanges, conversation)
+                    exchanges = dialogue_window(
+                        messages[0], exchanges, conversation, limit=max(2, slots // 2)
+                    )
                     dialogue, used_quote = _whatsapp_dialogue(exchanges, room, slots)
                 else:
                     if files.focus:
@@ -4403,13 +4420,15 @@ class AgentLoop:
                 and not messages[0].reply_to_id
             )
         )
-        if not reminder and not saved_only and not file_detail:
+        if not reminder and not saved_only and not file_detail and not conversation.ambiguous:
             await self._tools.refresh_connections()
         hidden = frozenset(
             {"alerts.offer"}
             if messages
             else {"alerts.create", "alerts.update", "alerts.delete", "schedule.create"}
         )
+        if conversation.ambiguous:
+            hidden = hidden.union(spec.id for spec in self._tools.visible())
         if file_detail:
             hidden = hidden.union(
                 spec.id
@@ -4430,6 +4449,8 @@ class AgentLoop:
         refreshes: set[str] = set()
 
         def offer(ids):
+            if conversation.ambiguous:
+                return outcome_tools
             if (
                 saved_only
                 and not file_detail
@@ -4466,6 +4487,8 @@ class AgentLoop:
         conversation_first = (
             private_chat
             and bool(private_quote or exchanges or past_chat)
+            and not messages[0].reply_unread
+            and not conversation.ambiguous
             and not resume
             and not file_detail
             and not (conversation.semantic and not conversation.local)
@@ -4971,10 +4994,11 @@ class AgentLoop:
             guidance += (
                 "\nStay with the selected file, including when the owner clarifies who or what they mean. "
                 "For identification, availability or an overview answer directly from the supplied file context. "
+                "No pending check will run after delivery. If a read failed, report that limitation rather than promising to check later. "
                 "Do not look up conversation history or repeat the analysis just to confirm receipt. "
                 "Sharing a file does not imply ownership or participation. Don't congratulate the "
                 "sender or call something theirs without confirmation. If the request is unclear, "
-                "describe what is evident and ask what to check. Keep interpretations tentative. "
+                "describe what is evident and ask what to check. Keep interpretations tentative. Absence of visible problems does not establish function, safety or authenticity. "
                 "Ask neutral inspection questions without assuming the occasion, location or speaker. "
                 "Do not substitute messages, search results or another file. For a specific speaker's "
                 "words, a last statement, timestamp or close visual detail, use the original file check. "
@@ -5008,11 +5032,14 @@ class AgentLoop:
             guidance += (
                 "\nWhen replying, use the optional discussion update for new owner decisions, "
                 "preferences, corrections, open questions and displayed lists. Cite only exact words. "
-                "Use previously presented item numbers for exclusions. These are context, not authority."
+                "Use previously presented item numbers for exclusions. When correcting an earlier statement, "
+                "supply its owner update number in supersede. These are context, not authority. Do not claim an update was saved before confirmation."
             )
         if messages:
             system += "\n\n" + guidance
-        if any(t.archived for t in conversation.turns):
+        if discussion_source:
+            trace["sources"] = (trace.get("sources", "") + " " + discussion_source).strip()
+        elif any(t.archived for t in conversation.turns):
             trace["sources"] = (
                 trace.get("sources", "") + " Recalled an earlier discussion in this chat."
             ).strip()
@@ -5036,10 +5063,10 @@ class AgentLoop:
             # This is a source read, not a fabricated model turn. Pass the normal
             # offer, validation, policy, audit and access checks, and include the
             # result as untrusted evidence, without replaying an unsigned call.
+            unread_quote = len(messages) == 1 and messages[0].reply_unread
             if (
                 resume
-                or not file_detail
-                or not conversation.inspection
+                or not (unread_quote or (file_detail and conversation.inspection))
                 or len(files.media_ids) != 1
                 or len(files.refs) != 1
                 or "media.view" not in loaded
@@ -5068,7 +5095,7 @@ class AgentLoop:
             hidden = hidden.union({"media.view"})
             system += (
                 "\nThe original file check is FINISHED. Read its result below and give the final answer now. "
-                "Do not announce an inspection, promise future work or infer that the file was deleted."
+                "Do not announce an inspection, promise future work or infer that the file was deleted. For assessments, distinguish visible observations from interpretations and state what cannot be verified. Do not turn a possible explanation into a fact."
             )
             evidence = (
                 result.content
@@ -6294,7 +6321,7 @@ class AgentLoop:
         )
         room = min(room, _DIALOGUE_CHARS)
         out: list[Message] = []
-        for group in reversed(groups[-(1 if brief else _DIALOGUE_EXCHANGES) :]):
+        for group in reversed(groups[-(1 if brief else max(_DIALOGUE_EXCHANGES, slots // 2)) :]):
             if len(group) + len(out) > slots:
                 break
             cost = sum(len(m.text) for m in group)

@@ -13,6 +13,16 @@ from .topics import Topic
 UPLOAD_KINDS = frozenset({"shared_doc", "shared_image", "shared_audio", "shared_video"})
 
 
+def upload_token(cipher, source, kind, meta):
+    if source not in {"telegram", "discord"} or kind not in UPLOAD_KINDS:
+        return None
+    if not meta.get("scope") or not meta.get("source_message"):
+        return None
+    return cipher.blind_token(
+        "upload.message", json.dumps([source, meta["scope"], meta["source_message"]])
+    )
+
+
 def _lines(value):
     if isinstance(value, str):
         return [value] if value else []
@@ -159,7 +169,7 @@ async def available_uploads(store, message, *, refs=()):
     """One bounded access-checked snapshot for topic matching and excerpt selection."""
     if not message.scope or message.scope != current_scope() or message.reply_file_context:
         return []
-    refs = {ref for ref in (*refs, message.reply_to_id) if ref} if message.whatsapp else ()
+    refs = {ref for ref in (*refs, message.reply_to_id) if ref}
     return await scoped_uploads(store, message.memory_revision, refs=refs)
 
 
@@ -167,7 +177,13 @@ async def scoped_uploads(store, memory_revision, *, refs=()):
     with upload_scope():
         await require_access()
         rows = await store.recent_uploads()
-        if refs:
+        if refs and current_scope() and current_scope().surface in ("telegram", "discord"):
+            # Existing rows without a token remain eligible through the recent path.
+            by_id = {row.id: row for row in rows}
+            for row in await store.owner_uploads(refs):
+                by_id[row.id] = row
+            rows = list(by_id.values())
+        elif refs and current_scope() and current_scope().surface == "whatsapp":
             # Revalidate the binding in PostgreSQL, including after a cold start.
             rows = [r for r in rows if source_message(r) not in refs]
             rows.extend(await store.whatsapp_uploads(refs))

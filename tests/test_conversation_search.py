@@ -253,6 +253,16 @@ async def test_explicit_discussion_search_only_for_scoped_owner_pairs(archive):
             found = await tools.execute_outcome("memory_search", args)
             assert "Cedar" in found.message and "Lakeside" not in found.message
             assert "orphan" not in found.message and "relinked" not in found.message
+            pairs = await tools.execute_outcome("memory_search", {**args, "episodes": True})
+            assert (
+                "Past exchanges" in pairs.message
+                and "Cedar" in pairs.message
+                and "acorn" in pairs.message
+            )
+            assert "orphan" not in pairs.message and "relinked" not in pairs.message
+            assert (
+                await tools.execute_outcome("memory_search", {"query": "Orion", "episodes": True})
+            ).is_error
             assert (
                 await tools.execute_outcome("memory_search", {**args, "end": "2026-01-01"})
             ).is_error

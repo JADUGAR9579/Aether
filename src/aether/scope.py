@@ -44,6 +44,16 @@ class RecallScope:
 
         return hashlib.sha256(material.encode()).hexdigest()
 
+    def history_key(self, rev):
+        """Only after verification of the enrolled destination and history consent."""
+        if self.surface != "whatsapp":
+            return self.key
+        return (
+            replace(self, generation=f"owner-chat-v1:{rev}", permission=0).key
+            if self.work_key
+            else ""
+        )
+
     @cached_property
     def work_key(self) -> str:
         """An objective belongs to the enrolled owner, not a transport lease."""
@@ -153,7 +163,7 @@ def whatsapp_history_key() -> str:
         or _check.get() is None
     ):
         return ""
-    return replace(scope, generation=f"owner-chat-v1:{rev}", permission=0).key
+    return scope.history_key(rev)
 
 
 async def require_access() -> None:

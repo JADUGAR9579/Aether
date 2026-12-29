@@ -199,3 +199,34 @@ async def test_backfill_never_embeds_old_chat_text_or_scoped_events_without_auth
     assert await vectors.backfill() == 2
     assert await vectors.backfill() is None
     provider.embed.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("scope", [HOME, OTHER])
+async def test_exact_uploads_after_recent_eviction_and_relink(db, scope):
+    from aether.authz.audit import AuditLog
+    from aether.config import ContactsConfig
+    from aether.memory.events import EventStore
+    from aether.memory.uploads import scoped_uploads
+
+    cipher = Cipher.from_b64(generate_key_b64())
+    events = EventStore(db, cipher, AuditLog(db), ContactsConfig())
+    with use_scope(scope):
+        for i in range(22):
+            await events.ingest(
+                source=scope.surface,
+                kind="shared_doc",
+                payload={"filename": f"{i}.txt"},
+                meta={"memory_revision": 3, "source_message": "original" if i < 2 else str(i)},
+            )
+        assert not any(
+            e.meta["source_message"] == "original" for e in await events.recent_uploads()
+        )
+        assert {
+            e.payload["filename"]
+            for e in await scoped_uploads(events, 3, refs={"original"})
+            if e.meta["source_message"] == "original"
+        } == {"0.txt", "1.txt"}
+        assert not await scoped_uploads(events, 4, refs={"original"})
+    with use_scope(RELINK):
+        assert not await events.owner_uploads({"original"})

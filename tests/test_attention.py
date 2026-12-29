@@ -600,3 +600,48 @@ async def test_withdrawing_delegation_stops_checks_and_notices_until_new_review(
             item = (await s.store.inspect(key=key))["items"][0]
             assert item["status"] == "active" and "continue_checks" not in item["actions"]
     assert not await db.fetchval("SELECT attention_enc FROM memory_access")
+
+
+async def test_reviewed_discussion_is_separate_from_private_worker_input(scene, db):
+    from aether.chat import ChatHistory
+    from aether.scope import use_scope
+
+    scene.app.state.work = scene.store
+    scope = scene.surfaces.endpoint(scene.kit.connector)
+    chat = ChatHistory(db, scene.store.cipher)
+
+    async def add(key, question):
+        with use_scope(scope):
+            await chat.append("telegram", "in", question, exchange=key)
+            await chat.append(
+                "telegram",
+                "out",
+                "hidden assistant words",
+                exchange=key,
+                thread={"subject": "one", "episode": {"decision": question}},
+            )
+            await chat.discussions.task
+
+    await add("one", "Keep a garden journal")
+    async with _client(scene.app) as client:
+        url = "/api/work/topics"
+        assert (await client.get(url)).status_code == 401
+        result = await client.get(url, headers=AUTH)
+        assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+        [topic] = result.json()["choices"]
+        assert topic["text"] == "Keep a garden journal" and topic["plain"] == "Telegram"
+        key = uuid4()
+        edit = start("Garden").model_copy(update={"topic_review": topic["review"]})
+        await add("two", "Add planting dates")
+        with pytest.raises(AccessChanged):
+            await scene.store.change(key, edit)
+        [new] = (await client.get(url, headers=AUTH)).json()["choices"]
+        await scene.store.change(key, edit.model_copy(update={"topic_review": new["review"]}))
+        await scene.enable()
+        await add("three", "unshared private change")
+        output = await scene.service.review()
+        assert "original discussion changed" in str(output) and "unshared" not in str(output)
+        assert "unshared" not in str(await scene.store.inspect())
+        await db.execute("DELETE FROM chat_messages")
+        assert "original discussion changed" not in str(await scene.service.review())
+        assert not (await client.get(url, headers=AUTH)).json()["choices"]
