@@ -22,6 +22,7 @@ from .plan import SetupPlan, load_answers, parse_env
 from .prompts import UI, Cancelled
 from .theme import build_console
 from .update import UpdateError, update_local, update_render
+from .whatsapp import link_whatsapp
 from .wizard import (
     SetupResult,
     collect,
@@ -41,11 +42,14 @@ def _print_plan(console: Console, plan: SetupPlan) -> None:
     console.print(f"  services:    {escape(', '.join(plan.services) or '(none)')}")
     console.print(f"  direct apps: {escape(', '.join(plan.apps) or '(none)')}")
     console.print(f"  channels:    {escape(', '.join(plan.channels) or '(none)')}")
-    for channel in ("telegram", "discord"):
-        if channel in plan.channels and not getattr(plan, f"{channel}_owner_id"):
-            console.print(
-                f"  {channel.title()} chat is off until you add your user ID in Settings > Chat surfaces."
-            )
+    if "telegram" in plan.channels and not plan.telegram_owner_id:
+        console.print(
+            "  Telegram chat is off until you add your user ID in Settings > Chat surfaces."
+        )
+    if "whatsapp" in plan.channels:
+        console.print(
+            f"  WhatsApp: {escape(plan.whatsapp_mode)} account. Link by QR code after startup."
+        )
     if plan.setup_target == "render":
         console.print(f"  plan:        {escape(plan.plan)}")
         console.print(f"  service:     {escape(plan.service_name)} ({escape(plan.region)})")
@@ -87,9 +91,23 @@ def _print_summary(console: Console, result: SetupResult) -> None:
         else:
             console.print(f"    set -a; . {escape(str(result.secrets_path))}; set +a")
             console.print(f"    AETHER_CONFIG={escape(str(result.config_path))} aether")
+        if "whatsapp" in result.plan.channels:
+            console.print(
+                "  After startup, open Apps & Permissions > WhatsApp > Connect in the panel."
+            )
+            console.print("  Scan the QR code from Linked devices and confirm the account.")
 
 
-def _deploy(console: Console, root: Path | None, answers: Path | None, state: Path) -> int:
+def _deploy(
+    console: Console,
+    root: Path | None,
+    answers: Path | None,
+    state: Path,
+    *,
+    plan: SetupPlan,
+    token: str,
+    interactive: bool,
+) -> int:
     if root is None or answers is None or not answers.is_file():
         console.print("[aether.stop]The deploy engine or its saved answers could not be found.[/]")
         return 1
@@ -97,7 +115,14 @@ def _deploy(console: Console, root: Path | None, answers: Path | None, state: Pa
     code, error = deploy_engine(root, answers, state)
     if error or code != 0:
         console.print(f"[aether.stop]{escape(error or deploy_failure(code))}[/]")
-    return code or int(bool(error))
+        return code or 1
+    if interactive and "whatsapp" in plan.channels:
+        try:
+            values = parse_env((state / "state.env").read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            values = {}
+        link_whatsapp(console, values.get("SERVICE_URL", ""), token, plan.whatsapp_mode)
+    return 0
 
 
 def _update_existing(console: Console, args: argparse.Namespace, state: Path) -> int | None:
@@ -128,18 +153,31 @@ def _update_existing(console: Console, args: argparse.Namespace, state: Path) ->
                 if deploy_state.is_file()
                 else {}
             )
-            if not update_render(
+            interactive = not (args.dry_run or args.yes or args.answers)
+            token = saved_secrets.get("AETHER_TOKEN", "")
+            url = update_render(
                 root,
                 key,
                 plan.service_name,
                 values.get("SERVICE_ID", ""),
                 dry_run=args.dry_run,
                 out=out,
-            ):
+            )
+            if url is None:
                 if args.dry_run:
                     out("Dry run. Setup would resume the initial Render deployment.")
                 else:
-                    return _deploy(console, root, state / "answers.env", state)
+                    return _deploy(
+                        console,
+                        root,
+                        state / "answers.env",
+                        state,
+                        plan=plan,
+                        token=token,
+                        interactive=interactive,
+                    )
+            elif interactive and "whatsapp" in plan.channels:
+                link_whatsapp(console, url, token, plan.whatsapp_mode)
         else:
             python = os.environ.get("AETHER_SETUP_RUNTIME_PYTHON", sys.executable)
             update_local(root, state, python, dry_run=args.dry_run, out=out)
@@ -251,7 +289,15 @@ def run_wizard(args: argparse.Namespace, stream: TextIO) -> int:
     _print_summary(console, result)
     if ctx.plan.setup_target == "render":
         console.print()
-        return _deploy(console, root, result.env_answers_path, state)
+        return _deploy(
+            console,
+            root,
+            result.env_answers_path,
+            state,
+            plan=result.plan,
+            token=result.secrets.get("AETHER_TOKEN", ""),
+            interactive=interactive,
+        )
     return 0
 
 

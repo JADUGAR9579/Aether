@@ -88,8 +88,8 @@ def test_compaction_retains_owner_correction_and_drops_other_subjects():
     assert "Go on" not in compacted
 
 
-@pytest.mark.parametrize("surface", ["discord", "telegram"])
-async def test_anchored_followup_preserves_correction_and_rejects_unrelated_application(surface):
+async def test_anchored_followup_preserves_correction_and_rejects_unrelated_application():
+    surface = "telegram"
     from test_topics import event, pipeline
 
     transcript = FakeTranscript(

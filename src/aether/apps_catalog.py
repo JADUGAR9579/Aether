@@ -57,19 +57,15 @@ CATALOG: tuple[AppRecipe, ...] = (
         asks=("paste the token here — I'll take it from there.",),
     ),
     AppRecipe(
-        key="discord",
-        name="discord",
-        blurb="talk to me there",
+        key="whatsapp",
+        name="WhatsApp",
+        blurb="link a personal account or a separate number",
         kind="messaging",
-        apply_path="messaging.discord.enabled",
-        env_names=("DISCORD_BOT_TOKEN",),
-        keys_line="one token needed:",
-        stake="your chats there",
         steps=(
-            "open https://discord.com/developers/applications and create an "
-            "application — under Bot, Reset Token copies its token",
+            "Open Apps & Permissions in the panel and select WhatsApp > Connect.",
+            "Check the account type, select Show QR code, then scan it from Linked devices on your phone.",
+            "Confirm the account and follow the access or verification steps in the panel.",
         ),
-        asks=("paste the token here — I'll take it from there.",),
     ),
 )
 

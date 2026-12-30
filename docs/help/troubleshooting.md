@@ -191,13 +191,6 @@ by the service when a request runs.
 The chat model can ask for missing details directly. If you are unsure whether
 an action ran, check the decision record before repeating it.
 
-## Discord ignores messages
-
-- The bot token is set and `messaging.discord.enabled` is `true`.
-- **Message Content** is enabled under the application's privileged intents.
-- You are sending a direct message, not a guild channel message.
-- Set `messaging.discord.owner_id` to your numeric user ID, restart and send the bot a DM from that account.
-
 ## An MCP server did not connect
 
 A broken MCP server must never take Aether down, so it logs and the rest boots.

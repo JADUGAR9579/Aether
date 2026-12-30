@@ -214,8 +214,8 @@ def update_render(
     *,
     dry_run: bool,
     out: Callable[[str], None],
-) -> bool:
-    """Update the existing service. Return False when initial setup needs resuming."""
+) -> str | None:
+    """Return the current Render URL, or None to resume initial deployment."""
     if not key:
         raise UpdateError("Set RENDER_API_KEY to update this service from setup.")
     if re.fullmatch(r"srv-[a-zA-Z0-9]+", service_id):
@@ -226,13 +226,15 @@ def update_render(
         services = render_request(key, "GET", f"/services?{query}")
         matches = [row["service"] for row in services if row["service"]["name"] == name]
         if not matches:
-            return False
+            return None
         if len(matches) != 1:
             raise UpdateError("More than one Render service matches the saved name.")
         service = matches[0]
     service_id = service.get("id", "")
     if not re.fullmatch(r"srv-[a-zA-Z0-9]+", service_id):
         raise UpdateError("Render did not return a valid service ID.")
+    # Never send the panel token to a stale hostname after a service rename.
+    url = (service.get("serviceDetails") or {}).get("url") or ""
     path = f"/services/{service_id}"
     repo = service.get("repo") or ""
     if not repo:
@@ -244,7 +246,7 @@ def update_render(
         deploy = latest[0]["deploy"]
         if not dry_run and (deploy.get("commit") or {}).get("id") == release.commit:
             _wait_for_deploy(key, path, deploy, release, out)
-            return True
+            return url
         raise UpdateError(
             "A Render deployment is already in progress. Rerun setup after it finishes."
         )
@@ -254,7 +256,7 @@ def update_render(
         current = (live[0]["deploy"].get("commit") or {}).get("id", "")
         needs_update = _needs_render_update(root, current, release, out)
         if not needs_update and current != release.commit:
-            return True
+            return url
     if service.get("autoDeployTrigger", service.get("autoDeploy")) not in {"off", "no"}:
         if dry_run:
             out("Dry run. Setup would turn off automatic Render deploys.")
@@ -266,10 +268,10 @@ def update_render(
             key, "PATCH", path, {"repo": _UPSTREAM, "branch": "main", "autoDeployTrigger": "off"}
         )
     if not needs_update:
-        return True
+        return url
     if dry_run:
         out(f"Dry run. Setup would deploy Aether {release.version} to Render.")
-        return True
+        return url
     deploy = render_request(key, "POST", f"{path}/deploys", {"commitId": release.commit})
     _wait_for_deploy(key, path, deploy, release, out)
-    return True
+    return url

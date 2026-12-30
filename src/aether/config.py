@@ -70,7 +70,6 @@ class Settings(BaseSettings):
 
     # Messaging connectors
     telegram_bot_token: str = ""
-    discord_bot_token: str = ""
 
     public_url: str = Field(default="", validation_alias="AETHER_PUBLIC_URL")
 
@@ -418,7 +417,6 @@ class WhatsAppConfig(BaseModel, extra="forbid", validate_assignment=True):
 
 class MessagingConfig(BaseModel):
     telegram: PlatformToggle = Field(default_factory=PlatformToggle)
-    discord: PlatformToggle = Field(default_factory=PlatformToggle)
     whatsapp: WhatsAppConfig = Field(default_factory=WhatsAppConfig)
 
 
@@ -467,7 +465,6 @@ class ContactsConfig(BaseModel):
     # a None mode means the app follows the section default
     gmail: AppContacts = Field(default_factory=AppContacts)
     telegram: AppContacts = Field(default_factory=AppContacts)
-    discord: AppContacts = Field(default_factory=AppContacts)
     whatsapp: AppContacts = Field(default_factory=AppContacts)
 
 

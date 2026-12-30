@@ -9,7 +9,7 @@ from aether.memory.crypto import Cipher, generate_key_b64
 from aether.scope import RecallScope, use_scope
 
 HOME = RecallScope("telegram", "1", "test", "1", "1")
-OTHER = RecallScope("discord", "1", "test", "1", "1")
+OTHER = RecallScope("whatsapp", "1", "test", "1", "1")
 RELINK = RecallScope("telegram", "1", "test", "1", "2")
 
 
@@ -118,7 +118,7 @@ async def test_rebuilt_indexes_and_attachment_reads_enforce_scope(db):
             assert bool(await files.get(ref.media_id)) == (scope == HOME)
             assert bool(await files.recent()) == (scope == HOME)
     with use_scope(OTHER):
-        assert (await files.put(data, origin="discord")).media_id != ref.media_id
+        assert (await files.put(data, origin="whatsapp")).media_id != ref.media_id
 
 
 @pytest.mark.integration
@@ -202,8 +202,8 @@ async def test_backfill_never_embeds_old_chat_text_or_scoped_events_without_auth
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("scope", [HOME, OTHER])
-async def test_exact_uploads_after_recent_eviction_and_relink(db, scope):
+async def test_exact_uploads_after_recent_eviction_and_relink(db):
+    scope = HOME
     from aether.authz.audit import AuditLog
     from aether.config import ContactsConfig
     from aether.memory.events import EventStore

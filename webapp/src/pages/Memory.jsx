@@ -57,7 +57,7 @@ function MemoryChoices({ state, onChange, busy }) {
   return (
     <Card className="mb-4 p-5 text-[13px]">
       <h2 className="font-medium">What Aether can use</h2>
-      <p className="my-2 text-ink-3">Wait for confirmation before sending a message. Private chat is for Telegram and Discord. Your messaging service and model provider may keep copies.</p>
+      <p className="my-2 text-ink-3">Wait for confirmation before sending a message. Private chat is for Telegram only. Your messaging service and model provider may keep copies.</p>
       {choices.map(([key, title, detail]) => (
         <label key={key} className="flex items-start gap-3 py-2">
           <input type="checkbox" className="mt-1" checked={state.preferences[key]} disabled={busy}

@@ -139,7 +139,7 @@ export default function WhatsApp({ onReady }) {
     if (mode) reset();
     else if (!open && !linked && available) {
       setNotice("");
-      setMode("choose");
+      setMode(status.mode || "choose");
     } else {
       setSelected(null);
       setHistory(null);
@@ -168,6 +168,10 @@ export default function WhatsApp({ onReady }) {
           <Button onClick={() => setMode("personal")}>Personal account</Button>
           <p>Filtering off allows all chats. Turn on filtering to limit access to selected chats.</p>
         </> : !step ? <>
+          <p>{mode === "dedicated"
+            ? "Separate number: Aether can read every chat and group on this number."
+            : "Personal account: Turn on filtering to limit access to selected chats. Otherwise all chats are included."}</p>
+          <Button disabled={busy} onClick={() => { setOwner(""); setMode("choose"); }}>Change account type</Button>
           {mode === "dedicated" && <label>Your other WhatsApp number, including country code
             <Field type="tel" autoComplete="off" value={owner} onChange={e => setOwner(e.target.value)} />
           </label>}
@@ -184,7 +188,7 @@ export default function WhatsApp({ onReady }) {
           <Button kind="primary" disabled={busy} onClick={() => update("confirm")}>Confirm account</Button>
         </>}
       </>}
-      {status && (open || mode === "choose") && <>
+      {status && (open || (mode && !step)) && <>
         <button className="text-xs text-ink-3 hover:underline" disabled={busy} onClick={() => { setSelected(null); history ? setHistory(null) : manageHistory(false); }}>
           {history ? "Close saved history" : "Manage saved history"}
         </button>

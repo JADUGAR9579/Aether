@@ -188,6 +188,7 @@ def visible_event(event) -> bool:
 
 
 def owner_source(source, kind=""):
+    # Keep historical Discord rows private even after removal of the connector.
     return (
         bool(source)
         and source not in {"telegram", "discord", "whatsapp", "whatsapp_upload", "delivery"}

@@ -12,7 +12,7 @@ complete the wizard, then open a new terminal and run `aether`.
 See [release setup and updates](start/setup-wizard.md#install-or-update-a-release) for details.
 
 Standard builds include the [WhatsApp bridge](../DEPLOYMENT.md#whatsapp-bridge)
-and may download Go and its dependencies. To link an account, select
+and may download Go and its dependencies. Scan the WhatsApp QR code in the terminal after an interactive Render deployment. To link later or locally, select
 **Connect** on the [WhatsApp card](channels/index.md#whatsapp-owner-chat)
 in Apps & Permissions.
 
@@ -46,7 +46,7 @@ python -m pip install -e .
 ```
 
 1. Choose local setup or **Deploy to Render**. Use the arrow keys to navigate, Space to select options, and Enter to confirm.
-2. Configure your database and model. Select Telegram or Discord to send messages and review approval requests. See [Channels](channels/index.md) for bot setup.
+2. Configure your database and model. Select Telegram, WhatsApp or both to send messages and review approval requests. See [Channels](channels/index.md) for connection steps.
 3. Save the generated panel token. Back up the setup directory securely. Losing the encryption key makes encrypted records unrecoverable.
 
 ### Start and verify
@@ -77,13 +77,13 @@ For Render, wait for the installer to verify the deployment. Open the service UR
 or [the local panel](http://localhost:8000). Enter the generated token under
 **Settings > Access**. Open **Live Activity** to check that the panel connects.
 
-Send `/status` in your connected Telegram or Discord chat to check the agent.
+Send `/status` in Telegram or to your dedicated WhatsApp number, or `/a /status` in WhatsApp Message yourself, to check the agent.
 Then [connect your first app](#first-connectors). For saved answers, generated
 files, and release updates, see the [wizard guide](start/setup-wizard.md).
 
 ## Your first conversation
 
-Say hello in your private Telegram or Discord chat. Aether asks what to call you,
+Say hello in your private Telegram chat. Aether asks what to call you,
 what you work on or want help with, and how you like replies. Answer in your own
 words, one question at a time or all together. For example:
 
@@ -105,7 +105,7 @@ WhatsApp's isolated chat.
 
 ## Finding a past conversation
 
-In your private Telegram or Discord chat, ask “What did we decide about hosting
+In your private Telegram chat, ask “What did we decide about hosting
 last week?”, “What command did you give me for the database?” or “What were we
 talking about on December 15 between 6 and 7 PM?” Ask for the time if you need
 it. For older messages the time may be when Aether recorded the message.
@@ -287,7 +287,7 @@ local storage and is sent as the `x-aether-token` header.
 
 ### 10. Send the first message
 
-Connect [Telegram or Discord](channels/index.md) and send this in chat.
+Connect [Telegram or WhatsApp](channels/index.md) and send this in chat.
 
 ```text
 /status
@@ -369,6 +369,6 @@ approvals keep their expiry clock.
 
 - [Configuration](reference/configuration.md): every field and environment variable.
 - [Policy](concepts/policy.md): rules and the built-in ladder.
-- [Channels](channels/index.md): Telegram, Discord, and screen capture.
+- [Channels](channels/index.md): Telegram, WhatsApp, and screen capture.
 - [Models](models/index.md): model slots and provider routing.
 - [Troubleshooting](help/troubleshooting.md): when boot fails.

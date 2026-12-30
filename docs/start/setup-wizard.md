@@ -12,8 +12,8 @@ read_when:
 `scripts/install.sh` (Linux and macOS) and `scripts/install.ps1` (Windows 10/11)
 launch the interactive, keyboard-driven setup wizard. The wizard replaces the
 old typed prompts: every option is drawn with a circle indicator, arrow keys
-move the highlight, Space toggles multi-select rows, and Enter confirms. No
-question ever asks you to type a number or a y/n. Secrets are entered masked.
+move the highlight, Space toggles multi-select rows, and Enter confirms. You never
+need to type a menu number or a y/n. Secrets are entered masked.
 
 The wizard collects every answer, generates the encryption material, and
 writes its artifacts to `~/.aether-setup` (or the `--state-dir` you choose):
@@ -43,6 +43,7 @@ The wizard is implemented in `src/aether/setup`:
 | `stages.py` | the ordered question flow |
 | `wizard.py` | back-navigation, non-interactive mode and persistence |
 | `requirements.py` | the dependency preflight the launchers run (check + install) |
+| `whatsapp.py` | optional terminal linking with the deployed service |
 | `cli.py` | argument parsing and the entry point |
 
 ## Install or update a release
@@ -54,7 +55,7 @@ and a dedicated Postgres connection ready. Choose a model provider or run Ollama
 The command downloads the installer from `main`. The installer checks out the
 latest published GitHub release in `~/.aether-setup/source` and creates a private
 Python environment in `~/.aether-setup/runtime`. Choose local setup and connect
-Telegram or Discord for chat and approvals.
+Telegram or WhatsApp for chat and approvals.
 
 After setup, open a new terminal and run `aether`. Open
 [the panel](http://localhost:8000), save the generated token under
@@ -109,7 +110,7 @@ Before asking anything, `scripts/install.sh` / `scripts/install.ps1` run a
 preflight (`python -m aether.setup.requirements --mode setup`):
 
 - it checks the Python version and the packages the wizard and its live checks
-  need: `rich`, `prompt_toolkit`, `httpx`, `asyncpg`, `pydantic`,
+  need: `rich`, `segno`, `prompt_toolkit`, `httpx`, `asyncpg`, `pydantic`,
   `pydantic-settings`, `pyyaml`, and the provider SDKs (`anthropic`, `openai`,
   `google-genai`);
 - missing packages are installed with `pip`; if the system Python refuses pip
@@ -129,7 +130,7 @@ target builds the panel with `npm` at the end, so Node.js 22.12+ is needed for a
 source checkout (a Render deploy builds it on the service; an installed wheel
 already carries it). The wizard uses the network to verify what it can: a
 database connection, a model key's model-list call, a Gemini embedding, and the
-Telegram or Discord bot identity. A check that cannot run reports a plain error
+Telegram bot identity. A check that cannot run reports a plain error
 and the fix.
 
 ## Keyboard
@@ -139,7 +140,7 @@ and the fix.
   confirms the highlighted option.
 - **Enter** confirms the current question and advances.
 - **Esc** or **Backspace** goes back one question, where it makes sense.
-- **Ctrl+C** at any step stops cleanly, prints a message, and writes nothing.
+- **Ctrl+C** before saving stops without writing answers. While linking WhatsApp it skips linking and leaves the deployment running.
 
 Single-choice rows show `○`, with `●` in green on the option under the cursor.
 Multi-select rows show `●` for every toggled option, so several can be green at
@@ -179,13 +180,26 @@ The multi-select questions start with nothing selected; use Space to add.
 6. **Direct apps** (multi-select) - from the `AppDefinition` blocks in
    `src/aether/providers/*.py`: gmail, calendar, drive, docs, github, linkedin.
 7. **Chat channels** (multi-select) - from `src/aether/apps_catalog.py`:
-   telegram, discord. At least one is required. Each selected app asks for
-   your personal numeric user ID. Press Enter to defer enrollment to
-   **Settings → Chat surfaces**. Chat stays disabled until enrolled.
-   The wizard saves these IDs in plaintext in `answers.toml`, `answers.env`
-   and `config.generated.yaml` under the setup state directory (normally
-   `~/.aether-setup`). For scripted installs, use `telegram_owner_id` and
-   `discord_owner_id`, or `TELEGRAM_OWNER_ID` and `DISCORD_OWNER_ID` in legacy answers.
+   choose Telegram, WhatsApp or both. At least one is required.
+   - **Telegram** asks for a bot token and your numeric user ID. Press Enter to
+     defer the ID to **Settings → Chat surfaces**. Chat stays disabled until enrolled.
+     Setup stores `telegram_owner_id` (`TELEGRAM_OWNER_ID` in legacy answers) in
+     plaintext in the answers and generated config in `~/.aether-setup`.
+   - **WhatsApp** asks for `whatsapp_mode` (`WHATSAPP_MODE` in legacy answers):
+     `dedicated` (default, a separate number) or `personal` (Message yourself).
+     This unofficial client requires no bot token. After an interactive Render
+     deployment, choose **Show QR code here** or **Skip for now**. Scan the code
+     from **Linked devices → Link a device** on your phone. Check the last four
+     digits and choose **Confirm account**. A separate number requires a private
+     verification message from your other WhatsApp account. For a personal account,
+     review access in **Contacts** before use.
+
+     The QR code comes from the deployed service and refreshes in place. Keep
+     your screen private. Zoom out if prompted. Attempts expire after three
+     minutes. Rerun the installer to try again; an existing link needs no scan.
+     Local installs, `--yes`, `--answers`, redirected output and terminals without
+     Unicode or color use **Apps & Permissions → WhatsApp → Connect** instead.
+     See [WhatsApp owner chat](../channels/index.md#whatsapp-owner-chat).
 8. **Render details** - only for the Render target: plan, the Render API key,
    service name, region, and uptime monitoring (on asks for an
    alert email). The API key is checked with a workspace read. Choose a service name
@@ -220,7 +234,8 @@ llm_model = "openai/gpt-5.1"
 semantic_memory = false
 services = ["Web search"]
 apps = ["gmail", "calendar"]
-channels = ["telegram"]
+channels = ["telegram", "whatsapp"]
+whatsapp_mode = "dedicated"
 telegram_owner_id = ""
 plan = "free"
 service_name = "aether"
@@ -331,7 +346,7 @@ fi
 The value is non-secret, lives in Render's settings rather than the repository,
 and is applied before the build. An empty value means Aether's defaults. The
 generated YAML sets `llm.provider`, `llm.model`, `llm.embedding_model`, the
-Telegram/Discord toggles, `media.image_provider`, `workbench.provider`, and
+Telegram and WhatsApp toggles and selected account type, `media.image_provider`, `workbench.provider`, and
 `providers.enabled`.
 
 Secrets always go through Render environment variables (`sync: false` in the
@@ -385,7 +400,7 @@ The deploy engine checks:
 5. The UptimeRobot monitor exists and reports up (first check can take 5 minutes).
 
 Open the panel and enter the token under **Settings > Access**. Send `/status`
-in your connected Telegram or Discord chat to verify the agent loop.
+in your connected Telegram or WhatsApp chat to verify the agent loop. Use `/a /status` in Message yourself.
 
 ## UptimeRobot
 

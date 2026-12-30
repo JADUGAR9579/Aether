@@ -313,7 +313,7 @@ def test_direct_apps_and_channels() -> None:
     app_keys = {choice.key for choice in catalogs.direct_apps()}
     assert {"gmail", "calendar", "github"}.issubset(app_keys)
     channel_keys = {choice.key for choice in catalogs.chat_channels()}
-    assert {"telegram", "discord"}.issubset(channel_keys)
+    assert set(channel_keys) == {"telegram", "whatsapp"}
 
 
 def test_apply_dependencies_clears_unselected_services() -> None:
@@ -393,7 +393,7 @@ def test_flow_covers_every_question_in_order() -> None:
     keys = [stage.key for stage in build_flow(ctx_for())]
     assert keys[0] == "setup_target"
     assert "database" in keys
-    assert keys[-1] == "discord_token"
+    assert keys[-1] == "telegram_token"
     for expected in (
         "provider",
         "model",
@@ -804,22 +804,93 @@ def test_owner_questions_follow_selected_channels_and_validate(tmp_path):
 
     from aether.setup.wizard import required_errors
 
-    ctx = ctx_for(SetupPlan(channels=["discord"]))
+    ctx = ctx_for(SetupPlan(channels=["whatsapp"]))
     stages = {s.key: s for s in build_flow(ctx)}
     assert not stages["telegram_owner_id"].visible(ctx)
-    stage = stages["discord_owner_id"]
+    assert not stages["telegram_token"].visible(ctx)
+    stage = stages["whatsapp_mode"]
     assert stage.visible(ctx)
     with create_pipe_input() as pipe:
         ctx.ui = make_ui(pipe)
-        pipe.send_text("bad\r0\r987654321012345679\r")
+        pipe.send_text("\x1b[B\r")
         stage.run(ctx)
-    assert ctx.plan.discord_owner_id == "987654321012345679"
+    assert ctx.plan.whatsapp_mode == "personal"
     loaded, _ = load_answers(write_answers(tmp_path / "answers.toml", ctx.plan))
     config = yaml.safe_load(artifacts.build_config(loaded))
-    assert config["messaging"]["discord"]["owner_id"] == 987654321012345679
-    assert "DISCORD_OWNER_ID=987654321012345679" in loaded.to_env()
-    ctx.plan.discord_owner_id = "-1"
-    assert any("DISCORD_OWNER_ID" in e for e in required_errors(ctx))
+    assert config["messaging"] == {
+        "telegram": {"enabled": False},
+        "whatsapp": {"enabled": True, "mode": "personal"},
+    }
+    assert "WHATSAPP_MODE=personal" in loaded.to_env()
+    assert "TELEGRAM_BOT_TOKEN" not in artifacts.build_env(loaded, {"TELEGRAM_TOKEN": "old"})
+    assert "TELEGRAM_BOT_TOKEN" not in artifacts.render_yaml(loaded)
+    assert not any("TELEGRAM" in e for e in required_errors(ctx))
+    ctx.plan.whatsapp_mode = "invalid"
+    assert any("WHATSAPP_MODE" in e for e in required_errors(ctx))
+
+
+def test_both_channels_and_local_restart(tmp_path):
+    import yaml
+
+    from aether.setup.wizard import required_errors
+
+    plan = SetupPlan(channels=["telegram", "whatsapp"], telegram_owner_id="12345")
+    ctx = ctx_for(plan, {"TELEGRAM_TOKEN": "test-token"})
+    result = persist(ctx, tmp_path)
+    assert yaml.safe_load(result.config_path.read_text())["messaging"] == {
+        "telegram": {"enabled": True, "owner_id": 12345},
+        "whatsapp": {"enabled": True, "mode": "dedicated"},
+    }
+    assert "TELEGRAM_BOT_TOKEN=test-token" in result.secrets_path.read_text()
+    assert preload_state(tmp_path)[1]["TELEGRAM_TOKEN"] == "test-token"
+    assert "TELEGRAM_BOT_TOKEN" in artifacts.render_yaml(plan)
+    ctx.plan.telegram_owner_id = "-1"
+    assert any("TELEGRAM_OWNER_ID" in e for e in required_errors(ctx))
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="Bash installer")
+@pytest.mark.parametrize("channels", [["whatsapp"], ["telegram", "whatsapp"], ["telegram"]])
+def test_render_installer_uses_selected_chat_channels(tmp_path, channels):
+    import base64
+    import json
+
+    plan = SetupPlan(
+        setup_target="render",
+        channels=channels,
+        whatsapp_mode="personal",
+        telegram_owner_id="12345",
+    )
+    result = persist(ctx_for(plan, {"TELEGRAM_TOKEN": "test-token"}), tmp_path)
+    script = Path(__file__).resolve().parents[1] / "scripts/install.sh"
+    installer = script.read_text().rsplit('main "$@"', 1)[0]
+    probe = r"""
+CHANNELS=$SELECTED
+TELEGRAM_TOKEN=test-token
+build_config
+build_env_vars
+printf '[%s]' "$ENV_JSON"
+"""
+    out = subprocess.run(
+        ["bash", "-c", installer + probe, str(script)],
+        cwd=tmp_path,
+        env={
+            "PATH": os.environ["PATH"],
+            "HOME": str(tmp_path),
+            "AETHER_INSTALL_RENDER": "1",
+            "AETHER_SETUP_DIR": str(tmp_path),
+            "SELECTED": ",".join(channels),
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    deployed = {row["key"]: row["value"] for row in json.loads(out.stdout.splitlines()[-1])}
+    assert base64.b64decode(deployed["AETHER_CONFIG_B64"]) == result.config_path.read_bytes()
+    if "telegram" in channels:
+        assert deployed["TELEGRAM_BOT_TOKEN"] == "test-token"
+    else:
+        assert "TELEGRAM_BOT_TOKEN" not in deployed
+        assert "TELEGRAM_TOKEN" not in result.secrets_path.read_text()
 
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="Bash installer")

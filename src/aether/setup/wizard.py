@@ -32,7 +32,6 @@ from .stages import (
 )
 from .validation import (
     database_error,
-    discord_token_error,
     embedding_key_error,
     model_key_error,
     render_api_key_error,
@@ -144,14 +143,14 @@ def required_errors(ctx: SetupContext) -> list[str]:
 
     if not ctx.plan.channels:
         problems.append("choose at least one chat channel")
-    for channel in ("telegram", "discord"):
-        owner_id = getattr(ctx.plan, f"{channel}_owner_id")
-        if ctx.has_channel(channel) and owner_id:
-            check(f"{channel.upper()}_OWNER_ID", owner_id, owner_id_error)
+    elif set(ctx.plan.channels) - {choice.key for choice in catalogs.chat_channels()}:
+        problems.append("choose only telegram or whatsapp for chat channels")
     if ctx.has_channel("telegram"):
+        if ctx.plan.telegram_owner_id:
+            check("TELEGRAM_OWNER_ID", ctx.plan.telegram_owner_id, owner_id_error)
         check("TELEGRAM_TOKEN", ctx.secret("TELEGRAM_TOKEN"), telegram_token_error)
-    if ctx.has_channel("discord"):
-        check("DISCORD_TOKEN", ctx.secret("DISCORD_TOKEN"), discord_token_error)
+    if ctx.has_channel("whatsapp") and ctx.plan.whatsapp_mode not in dict(catalogs.WHATSAPP_MODES):
+        problems.append("WHATSAPP_MODE must be dedicated or personal")
 
     if ctx.has_service("web search"):
         check("TAVILY_KEY", ctx.secret("TAVILY_KEY"))
@@ -233,7 +232,12 @@ def persist(ctx: SetupContext, state_dir: str | Path) -> SetupResult:
     result = SetupResult(plan=ctx.plan, secrets=dict(ctx.secrets))
     result.answers_path = write_answers(directory / "answers.toml", ctx.plan)
     result.env_answers_path = write_env_answers(directory / "answers.env", ctx.plan)
-    result.secrets_path = write_secrets(directory / "secrets.env", ctx.secrets)
+    saved = dict(ctx.secrets)
+    if not ctx.has_channel("telegram"):
+        saved.pop("TELEGRAM_TOKEN", None)
+    elif ctx.plan.setup_target == "local" and "TELEGRAM_TOKEN" in saved:
+        saved["TELEGRAM_BOT_TOKEN"] = saved.pop("TELEGRAM_TOKEN")
+    result.secrets_path = write_secrets(directory / "secrets.env", saved)
     result.config_path = _write_text(
         directory / "config.generated.yaml", artifacts.build_config(ctx.plan)
     )

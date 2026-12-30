@@ -122,7 +122,6 @@ def test_settings_reads_representative_env_names(monkeypatch) -> None:
         "NVIDIA_API_KEY",
         "NVIDIA_BASE_URL",
         "TELEGRAM_BOT_TOKEN",
-        "DISCORD_BOT_TOKEN",
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AETHER_ENCRYPTION_KEY", "key")

@@ -171,8 +171,8 @@ A `require_approval` ruling never blocks the agent loop. Aether:
 1. Encrypts the call parameters and stores them in `pending_approvals`, bound to the
    row id.
 2. Writes an audit row recording the hold, the matched rule, and the parameter digest.
-3. Shows the call on every enabled surface: the panel's Attention page, and Telegram
-   or Discord with Approve and Deny buttons.
+3. Shows the call on every enabled surface: the panel and Telegram
+   offer Approve and Deny buttons. On WhatsApp, reply to the prompt with Approve or Deny.
 
 Approving executes exactly that stored call. It does not grant future trust; standing
 trust belongs in a rule. Denying writes a denial and runs nothing. Requests expire

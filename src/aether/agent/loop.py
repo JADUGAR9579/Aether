@@ -452,14 +452,6 @@ def _significant_tokens(text: str) -> set[str]:
     return words - _REPLY_STOPWORDS
 
 
-# which .env names each messaging surface needs — /apps says "no token in
-# .env yet" until every one of them is there
-_PLATFORM_TOKENS = {
-    "telegram": ("TELEGRAM_BOT_TOKEN",),
-    "discord": ("DISCORD_BOT_TOKEN",),
-}
-
-
 def _newest_attachment(observations: list[Event]) -> dict[str, Any] | None:
     """The newest file this turn saw, for the focus object's attachment slot."""
     for event in reversed(observations):
@@ -1304,7 +1296,7 @@ class AgentLoop:
             return None
         if message.whatsapp and message.surface != "whatsapp":
             return None
-        if message.scope and message.surface in ("telegram", "discord"):
+        if message.scope and message.surface == "telegram":
             # endpoint checks the full binding below. Only the actor and the
             # presence of a chat still need checking; no new origin is needed.
             owner = getattr(
@@ -1374,12 +1366,12 @@ class AgentLoop:
 
     def _listed_sender(self, message: InboundMessage) -> bool:
         return bool(
-            message.surface in ("telegram", "discord")
+            message.surface == "telegram"
             and message.actor_id
             and message.chat_ref
             and message.message_id
             and getattr(self._config.messaging, message.surface).owner_id
-            and (message.surface != "telegram" or message.chat_ref == str(message.actor_id))
+            and message.chat_ref == str(message.actor_id)
             and listed_contact(
                 self._config.contacts,
                 message.surface,
@@ -2634,7 +2626,7 @@ class AgentLoop:
 
     async def _personal_setup(self, message, *, record=None, resume=False, offer=False):
         """Only a verified owner in an unrestricted private profile chat reaches here."""
-        if message.surface not in ("telegram", "discord") or message.forwarded or not message.scope:
+        if message.surface != "telegram" or message.forwarded or not message.scope:
             return False
         text = message.text.strip().casefold()
         start = resume or text in ("/setup", "/start")
@@ -3099,13 +3091,12 @@ class AgentLoop:
         if messaging.whatsapp.enabled:
             ready = "whatsapp" in self._owner_destinations()
             lines.append("· WhatsApp — connected" if ready else "· WhatsApp — unavailable")
-        for platform in ("telegram", "discord"):
-            if not getattr(messaging, platform).enabled:
-                continue
-            if all(name in names for name in _PLATFORM_TOKENS[platform]):
-                lines.append(f"· {platform} — on")
-            else:
-                lines.append(f"· {platform} — on — no token yet")
+        if messaging.telegram.enabled:
+            lines.append(
+                "· telegram — on"
+                if "TELEGRAM_BOT_TOKEN" in names
+                else "· telegram — on — no token yet"
+            )
         if self._provider_runtime is not None:
             try:
                 feed = await self._provider_runtime.feed()

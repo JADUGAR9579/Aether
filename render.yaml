@@ -87,5 +87,3 @@ services:
       # --- chat channels ---
       - key: TELEGRAM_BOT_TOKEN
         sync: false
-      - key: DISCORD_BOT_TOKEN
-        sync: false

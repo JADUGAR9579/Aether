@@ -14,7 +14,7 @@ UPLOAD_KINDS = frozenset({"shared_doc", "shared_image", "shared_audio", "shared_
 
 
 def upload_token(cipher, source, kind, meta):
-    if source not in {"telegram", "discord"} or kind not in UPLOAD_KINDS:
+    if source != "telegram" or kind not in UPLOAD_KINDS:
         return None
     if not meta.get("scope") or not meta.get("source_message"):
         return None
@@ -177,7 +177,7 @@ async def scoped_uploads(store, memory_revision, *, refs=()):
     with upload_scope():
         await require_access()
         rows = await store.recent_uploads()
-        if refs and current_scope() and current_scope().surface in ("telegram", "discord"):
+        if refs and current_scope() and current_scope().surface == "telegram":
             # Existing rows without a token remain eligible through the recent path.
             by_id = {row.id: row for row in rows}
             for row in await store.owner_uploads(refs):

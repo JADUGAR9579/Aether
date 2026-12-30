@@ -40,7 +40,6 @@ export const CHOICE_LABELS = {
 
 const SERVICE_FACES = {
   telegram: { imgSrc: assetUrl(`icon-telegram.png?v=${ASSET_V}`), label: "Telegram" },
-  discord: { imgSrc: assetUrl(`icon-discord.png?v=${ASSET_V}`), label: "Discord" },
   mail: { imgSrc: assetUrl(`icon-email.jpg?v=${ASSET_V}`), label: "Mail" },
   email: { imgSrc: assetUrl(`icon-email.jpg?v=${ASSET_V}`), label: "Email" },
   gmail: { imgSrc: assetUrl(`icon-gmail.png?v=${ASSET_V}`), label: "Gmail" },
@@ -62,7 +61,6 @@ const CREDENTIAL_TITLES = {
   GROQ_API_KEY: "Groq API key",
   NVIDIA_API_KEY: "NVIDIA API key",
   TELEGRAM_BOT_TOKEN: "Telegram bot token",
-  DISCORD_BOT_TOKEN: "Discord bot token",
   TAVILY_API_KEY: "Tavily web search key",
   MODAL_TOKEN_ID: "Modal sandbox key",
   MODAL_TOKEN_SECRET: "Modal sandbox secret",

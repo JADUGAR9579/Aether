@@ -14,7 +14,7 @@ from .methods import safe
 from .storage import OutputUnavailable, current_work, work_rows
 
 ACTIONS = ("preview_handoff", "handoff", "revoke_handoff")
-NAMES = {"telegram": "Telegram", "discord": "Discord", "whatsapp": "WhatsApp"}
+NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
 LIFETIME = 900
 MAX_BYTES = 1800
 

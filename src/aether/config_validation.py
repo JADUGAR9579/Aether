@@ -242,11 +242,6 @@ def startup_problems(
             "TELEGRAM_BOT_TOKEN is not set and messaging.telegram is on. Add it, "
             "or set messaging.telegram.enabled to false."
         )
-    if config.messaging.discord.enabled and is_missing(settings.discord_bot_token):
-        problems.append(
-            "DISCORD_BOT_TOKEN is not set and messaging.discord is on. Add it, "
-            "or set messaging.discord.enabled to false."
-        )
     return problems
 
 

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fakes import FakeProvider, FakeRegistry, FakeSurfaceConnector
+from fakes import FakeProvider, FakeRegistry, linked_whatsapp
 from test_agent_loop import LoopKit
 from test_native_tools import NativeKit
 
@@ -25,10 +25,9 @@ from aether.scope import use_scope
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("source", ["telegram", "discord"])
-async def test_contact_files_return_to_requester_only(db, source):
+async def test_contact_files_return_to_requester_only(db):
     config = AppConfig()
-    config.messaging.discord.owner_id = 1
+    source = "telegram"
     rules = getattr(config.contacts, source).allowlist
     rules.append(ContactRule(platform=source, handle="@friend"))
     cipher = Cipher(secrets.token_bytes(32))
@@ -62,12 +61,11 @@ async def test_contact_files_return_to_requester_only(db, source):
     assert not await media.get(mid) and not await media.recent()
     assert (await media.put(data, origin="generated")).media_id != mid
     fanout = kit.loop._surfaces
-    fanout.send_to_user = AsyncMock(return_value={"telegram": "ok"})
+    fanout.send_to_user = AsyncMock(return_value={"whatsapp": "ok"})
     tools = NativeKit(events=events, media=media, surfaces=fanout)
     params = {"media_id": mid, "event_id": parent.id, "text": "Here it is"}
-    dest = "discord" if source == "telegram" else "telegram"
-    endpoint = FakeSurfaceConnector(dest)
-    endpoint.approval_destination = [1, "1"]
+    dest = "whatsapp"
+    endpoint = linked_whatsapp()
     getattr(config.messaging, dest).enabled = True
     fanout.add_connectors([endpoint])
     with use_scope(fanout.endpoint(endpoint)), use_origin(owner_message({"surface": dest})):

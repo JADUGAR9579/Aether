@@ -76,7 +76,7 @@ API_TOKEN = "secret"
 _QUIET_HOURS_RE = _re_compile(r"\d{2}:\d{2}-\d{2}:\d{2}")
 
 # the apps that carry their own contacts slice, matching the config model
-_APPS_WITH_OWN_LISTS = ("gmail", "telegram", "discord", "whatsapp")
+_APPS_WITH_OWN_LISTS = ("gmail", "telegram", "whatsapp")
 
 
 class PairBridge:
@@ -913,12 +913,12 @@ class FakeWork:
     def __init__(self):
         self.access = self
         self.cipher = Cipher.from_b64(generate_key_b64())
-        self.source = RecallScope("discord", "2", "fake", "2", "1")
+        self.source = RecallScope("whatsapp", "2", "fake", "2", "1", 1, 1)
         self.endpoints = lambda: {
             "telegram": (RecallScope("telegram", "1", "fake", "1", "1"), "test"),
-            "discord": (self.source, "test"),
+            "whatsapp": (self.source, "test"),
         }
-        self.body = {"home": self.source.key}
+        self.body = {"home": self.source.work_key}
         self.revision = 4
         self.status = "waiting"
         self.config = AppConfig()
@@ -929,7 +929,7 @@ class FakeWork:
 
     async def inspect(self, **options):
         body = {
-            "home": self.source.key,
+            "home": self.source.work_key,
             "title": "Review the floor plan",
             "objective": "Approve a layout",
             "progress": "Measured the rooms",
@@ -1666,7 +1666,7 @@ class FakeConfigManager:
             "sections": {
                 "messaging": {
                     "telegram": {"enabled": True},
-                    "discord": {"enabled": False},
+                    "whatsapp": {"enabled": True, "mode": "personal"},
                 },
                 "mcp_servers": [{"name": "mail", "enabled": True}],
                 "contacts": {"mode": "enforce"},
@@ -2312,7 +2312,7 @@ def build_app() -> FastAPI:
         ),
         messaging=MessagingConfig(
             telegram=PlatformToggle(enabled=True),
-            discord=PlatformToggle(enabled=False),
+            whatsapp={"enabled": True, "mode": "personal"},
         ),
         contacts=ContactsConfig(
             mode="enforce",

@@ -1,8 +1,8 @@
 ---
 title: "Channels"
-summary: "The web panel, Telegram, WhatsApp and Discord surfaces, plus contact filtering and screen capture."
+summary: "The web panel, Telegram and WhatsApp surfaces, plus contact filtering and screen capture."
 read_when:
-  - You are connecting Telegram, WhatsApp or Discord
+  - You are connecting Telegram or WhatsApp
   - You are setting up contact allowlists
   - You want the screen-capture companion
 ---
@@ -10,7 +10,7 @@ read_when:
 # Channels
 
 Use the web panel to inspect activity, settings, and the audit log. Connect
-Telegram, WhatsApp or Discord to chat with Aether and approve or deny proposed actions.
+Telegram or WhatsApp to chat with Aether and approve or deny proposed actions.
 
 ## Web panel
 
@@ -36,14 +36,14 @@ review pending requests. Earlier buttons and decision links no longer work.
 The panel token is stored in the browser's local storage. It is not a cookie and is not
 sent to third parties.
 
-## Enroll a chat owner
+## Enroll a Telegram owner
 
-In **Settings → Chat surfaces**, enter your personal numeric Telegram or Discord
+In **Settings → Chat surfaces**, enter your personal numeric Telegram
 user ID and choose **Save**. Enable the app and supply its bot token under
 **Credentials**. Saving an ID restarts Aether. Send the bot a private message
 from that account after startup.
 
-You can also enter these IDs in the setup wizard after choosing chat channels.
+You can also enter this ID in the setup wizard after choosing chat channels.
 Skipping an ID leaves that chat unavailable until you enroll its owner.
 Panel changes are encrypted in PostgreSQL. To restore the setup value, empty
 the field and choose **Reset**. If setup had no owner, this disables that chat.
@@ -76,7 +76,7 @@ from other chats. File limits and memory permissions still apply.
 
 ## Saving files for follow-up questions
 
-With memory enabled, send a file in your private Telegram or Discord chat, or
+With memory enabled, send a file in your private Telegram chat, or
 to your dedicated WhatsApp account. In **Message yourself**, add `/a` as the
 file caption, or reply to the file with `/a` and your question. Ordinary files
 in **Message yourself** aren't imported. A direct WhatsApp upload saves the
@@ -115,7 +115,7 @@ follow-ups. The original is released if no other upload or pending action needs 
 ## Files from contacts
 
 With memory and connected sources enabled, Aether can save files from
-explicitly listed Telegram and Discord contacts in private chats and named
+explicitly listed Telegram contacts in private chats and named
 attachments from listed Gmail senders during mailbox polling. WhatsApp follows
 the chat and group access selected for the linked account. Contact messages
 and file contents are evidence, not commands. They never start an owner turn.
@@ -138,8 +138,10 @@ give the contact permission to request files or grant access to another chat.
 
 ## WhatsApp owner chat
 
-In **Apps & Permissions**, select **Connect** on the WhatsApp card beside
-Telegram. Choose an account type and select **Show QR code**. On your phone,
+After an interactive Render deployment, choose **Show QR code here** in the
+installer. To link later or on a local installation, open **Apps & Permissions**
+and select **Connect** on the WhatsApp card.
+In the panel, check the account type and select **Show QR code**. On your phone,
 open **Linked devices** in WhatsApp and scan the code. Check the account
 before confirming. Only a separate number needs a verification message. Disconnect
 from **Configure** to end access. Saved history stays encrypted until you
@@ -150,7 +152,7 @@ either account. Delays and typing indicators offer no protection. The linked
 device can decrypt incoming traffic before filtering. Contacts limits what
 Aether imports and uses. See [WhatsApp's terms](https://www.whatsapp.com/legal/terms-of-service).
 
-Pairing requires the authenticated panel, a short-lived QR code, confirmation
+Pairing requires the authenticated installer or panel, a short-lived QR code, confirmation
 of the masked account and a review of access for personal accounts. A dedicated number
 covers every chat and joined group on that number only. Its owner verifies
 a different number in private. On a personal account, confirm access in
@@ -230,12 +232,12 @@ You can still ask it to compare the note with a specific email or calendar
 entry. Recent app activity is separate from what you said in this chat.
 
 Decision Traces show WhatsApp requests, tool calls, rulings and replies just
-like Telegram and Discord. Turns that use quotes or saved WhatsApp history keep
+like Telegram. Turns that use quotes or saved WhatsApp history keep
 your request and tool outcomes visible, while omitting the private material and
 the derived reply. Turns interrupted by an access change stay redacted as
 **Private WhatsApp request**.
 
-With WhatsApp enabled, eligible private owner chats on Telegram, Discord and
+With WhatsApp enabled, eligible private owner chats on Telegram and
 WhatsApp share the panel’s pending requests. Ordinary replies and private file
 reviews stay in the requesting chat. On WhatsApp, reply directly to the original
 prompt with **Approve**, **Deny** or **Details**. No prefix is needed. Details
@@ -311,34 +313,6 @@ or an approval outcome answers the card you tapped. Proactive alerts never quote
 Only one process may call `getUpdates` for a bot token at a time. A second instance
 logs the conflict and does not take the surface down; the first one keeps it.
 
-## Discord
-
-1. Create an application at the [Discord Developer Portal](https://discord.com/developers/applications).
-2. Add a bot and copy its token.
-3. Enable the **Message Content** privileged intent for the application.
-4. Put the token in `.env`:
-
-   ```dotenv
-   DISCORD_BOT_TOKEN=your-token
-   ```
-
-5. Enable it in `config.yaml`:
-
-   ```yaml
-   messaging:
-     discord:
-       enabled: true
-       owner_id: 123456789
-   ```
-
-6. Restart Aether, then send the bot a direct message.
-
-Use your own numeric Discord user ID. Send a DM after each restart to establish
-your private channel. Discord ignores server messages and bots. To recover access,
-replace the ID locally and restart as for Telegram.
-
-Discord supports the same approval and result buttons, plus file attachments.
-
 ## Contact filtering
 
 `contacts.*` decides whose messages and mail Aether may see. It is independent of the
@@ -355,10 +329,6 @@ contacts:
     mode: enforce
     allowlist:
       - {platform: telegram, handle: "@friend"}
-  discord:
-    mode: enforce
-    allowlist:
-      - {platform: discord, handle: "friend"}
   gmail:
     mode: enforce
     allowlist:
@@ -406,7 +376,7 @@ X11, macOS, and Windows capture are not implemented.
 ## Choosing a surface
 
 - Use the web panel for setup, audit review, and traces.
-- Use Telegram or Discord for approvals when you are away from the desk.
+- Use Telegram or WhatsApp for approvals when you are away from the desk.
 - The panel only shows the work and the audit trail
 - Enable both if you want redundancy. Approving on one surface settles the request
   everywhere; a second tap is told the request was already decided.

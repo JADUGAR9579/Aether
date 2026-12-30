@@ -113,7 +113,7 @@ class WorkChange(BaseModel):
     draft: Annotated[str, StringConstraints(strip_whitespace=False, max_length=8192)] = ""
     topic_review: str = Field(default="", pattern="^[0-9a-f]{64}$|^$")
     review: str = Field(default="", pattern="^[0-9a-f]{64}$|^$")
-    endpoint: Literal["telegram", "discord", "whatsapp", ""] = ""
+    endpoint: Literal["telegram", "whatsapp", ""] = ""
     destination: Literal["owner-panel", ""] = ""
 
     required_text: str = Field(default="", max_length=120)

@@ -367,18 +367,16 @@ def test_plain_renderings_against_the_fixture(page, live_server, token) -> None:
 
     # a pasted credential flips its badge; the value never reaches the page
     assert (
-        page.locator('[data-testid="settings-cred-set-DISCORD_BOT_TOKEN"]').inner_text()
+        page.locator('[data-testid="settings-cred-set-TAVILY_API_KEY"]').inner_text()
         == "not stored"
     )
-    page.fill('[data-testid="settings-cred-DISCORD_BOT_TOKEN"]', "discord-token-9")
-    page.click('[data-testid="settings-cred-save-DISCORD_BOT_TOKEN"]')
+    page.fill('[data-testid="settings-cred-TAVILY_API_KEY"]', "web-key-9")
+    page.click('[data-testid="settings-cred-save-TAVILY_API_KEY"]')
     page.wait_for_timeout(500)
-    assert (
-        page.locator('[data-testid="settings-cred-set-DISCORD_BOT_TOKEN"]').inner_text() == "stored"
-    )
+    assert page.locator('[data-testid="settings-cred-set-TAVILY_API_KEY"]').inner_text() == "stored"
     # write-only: cleared from the field, absent from body text
-    assert page.locator('[data-testid="settings-cred-DISCORD_BOT_TOKEN"]').input_value() == ""
-    assert "discord-token-9" not in page.locator("body").inner_text()
+    assert page.locator('[data-testid="settings-cred-TAVILY_API_KEY"]').input_value() == ""
+    assert "web-key-9" not in page.locator("body").inner_text()
 
     # the profile card: confirmed entries attributed plainly, pending ones
     # waiting for one yes — the same flip the chat confirmation makes
@@ -399,7 +397,7 @@ def test_plain_renderings_against_the_fixture(page, live_server, token) -> None:
     page.wait_for_timeout(500)
     text = page.locator("body").inner_text()
     # the dropdown offers only connected apps: Email is configured but not
-    # connected, and Discord is off
+    # connected, and WhatsApp is not linked
     assert page.locator('[data-testid="contact-app"] option').all_inner_texts() == ["Telegram"]
     # the selected app's own people plus the cross-app rule that counts
     # everywhere — a name over the platform and handle, and the "*" platform

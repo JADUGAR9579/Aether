@@ -9,7 +9,7 @@ woken for a command."""
 
 from __future__ import annotations
 
-from fakes import FakeConfigManager, FakeProvider, FakeSurfaceConnector
+from fakes import FakeConfigManager, FakeProvider, linked_whatsapp
 from test_agent_loop import LoopKit, _msg
 
 import aether.restart
@@ -73,10 +73,13 @@ async def test_status_shows_saved_changes_and_waiting_approvals() -> None:
     said = kit.connector.sent[0]
     assert "- changed from config.yaml: llm.image_model" in said
     assert "- 1 approval(s) waiting for you" in said
-    second = FakeSurfaceConnector("discord")
-    kit.loop._config.messaging.discord.owner_id = 1
+    from dataclasses import replace
+
+    second = linked_whatsapp()
     kit.loop._surfaces.add_connectors([second])
-    kit.loop.submit_message(_msg("/status", surface="discord"))
+    kit.loop.submit_message(
+        replace(_msg("/status", surface="whatsapp"), whatsapp=second.identity, message_id="1")
+    )
     await kit.loop._tick()
     assert "no approvals waiting" in second.sent[0]
 

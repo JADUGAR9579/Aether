@@ -140,7 +140,6 @@ Free-tier Groq models have low per-minute budgets; see [Models](../models/index.
 | Name | Purpose |
 | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot, from BotFather. |
-| `DISCORD_BOT_TOKEN` | Discord bot token. |
 
 Enable the surface in `config.yaml` as well. A token without the toggle, or the toggle
 without the token, logs why it was skipped and boots without it.
@@ -265,7 +264,7 @@ The settings below apply independently. Private chat or pausing a required
 memory choice suspends ongoing work.
 
 - **Private chat** sends just your current text to the reasoning model on
-  Telegram or Discord. Commands are treated as text. There are no tools,
+  Telegram. Commands are treated as text. There are no tools,
   file analysis, profile updates, automatic history, answer traces or retries.
   The connector can still receive attachment bytes. Aether keeps receipt and
   deduplication information, including delivery status, not a copy of your
@@ -420,12 +419,12 @@ messaging:
   telegram:
     enabled: false
     owner_id: null
-  discord:
+  whatsapp:
     enabled: false
-    owner_id: null
+    # mode: dedicated  # or personal
 ```
 
-Enter your personal numeric ID in the setup wizard, in **Settings → Chat surfaces**,
+For Telegram, enter your personal numeric ID in the setup wizard, in **Settings → Chat surfaces**,
 or as the local `owner_id` shown above. Panel changes are encrypted in
 `config_overrides` and take effect on restart. Reset restores the local value.
 An unset ID disables chat for that app. Only explicitly listed contacts can
@@ -457,7 +456,6 @@ skip the delay.
 | `allowlist` | `[]` | Cross-app entries: `{platform, handle}`. `platform: "*"` matches everywhere |
 | `gmail` | empty slice | `{mode, allowlist}`; Gmail's list also filters inbox reads |
 | `telegram` | empty slice | `{mode, allowlist}` |
-| `discord` | empty slice | `{mode, allowlist}` |
 | `whatsapp` | empty slice | Uses the same filtering settings as Telegram. With filtering off, every personal chat is in scope once linked. |
 
 An app's `mode: null` follows the section default. `platform: email` matches Gmail
@@ -509,7 +507,7 @@ import use a passphrase.
 1. Connect a private owner chat and the apps you want Aether to read. Check
    **Tasks → Ongoing responsibilities** for the list of private chats. There is no
    separate draft destination: **every** ready, enabled, bound owner chat
-   (Telegram, Discord and WhatsApp) is a destination for new prepared work.
+   (Telegram and WhatsApp) is a destination for new prepared work.
    Disable any unwanted messaging surface before connecting mail.
 2. Check Background work in Settings. If you maintain an explicit
    `proactive.skills` list, include `preparation`. The worker is on by default

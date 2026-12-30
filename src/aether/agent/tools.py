@@ -198,7 +198,6 @@ _ACTION_WORDS: dict[str, ActionWords] = {
     "email": ActionWords("Send the email", "sending an email", "sent the email"),
     "gmail": ActionWords("Send the email", "sending an email", "sent the email"),
     "telegram": ActionWords("Send the message", "sending a message", "sent the message"),
-    "discord": ActionWords("Send the message", "sending a message", "sent the message"),
     "calendar": ActionWords(
         "Make the calendar change", "a calendar action", "made the calendar change"
     ),

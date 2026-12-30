@@ -27,6 +27,7 @@ MIN_PYTHON = (3, 12)
 # them; the preflight installs just these when the project is not installed.
 SETUP_PACKAGES: dict[str, str] = {
     "rich": "rich",
+    "segno": "segno",
     "prompt_toolkit": "prompt_toolkit",
     "httpx": "httpx",
     "asyncpg": "asyncpg",

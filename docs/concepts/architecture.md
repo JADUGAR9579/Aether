@@ -126,7 +126,7 @@ No choice approves a tool, adds a linked account or increases a budget.
 
 | Capability | Control and limit | Regression test |
 | --- | --- | --- |
-| Existing private text | Select Private chat before sending on Telegram or Discord. Turn it off to resume normal chat. | `test_private_mode_before_commands_attachments_and_timeout` |
+| Existing private text | Select Private chat before sending on Telegram. Turn it off to resume normal chat. | `test_private_mode_before_commands_attachments_and_timeout` |
 | Existing corrections | Review a claim in Memory & Context; edit or remove its standing profile entry. A local exception is not a standing change. | `test_owner_correction_reaches_next_turn_without_relearning_exception` |
 | ongoing work | Turn off ongoing work to stop scoped continuity. Forget individual temporary sources in Memory & Context. Web passages expire within 24 hours; up to 4 KiB each, three per exchange, 64 per chat, 512 total or 2 MiB, whichever binds first. | `test_recover_omitted_passage_without_project` |
 | versions | Review, select or remove versions in Tasks. Up to eight outputs with eight versions each; text drafts up to 8 KiB. Export is a separate, single-use review. | `test_review_binds_content_version_destination_and_consumes_once` |
@@ -156,7 +156,7 @@ sources and ongoing work require the relevant owner choices.
 
 | Source | Supported use and limits |
 | --- | --- |
-| Telegram and Discord | Searchable scoped owner requests. Delivered replies can anchor a follow-up, not prove a claim. Private interactions, unbound history and forwarded instructions are excluded from new work recording. |
+| Telegram | Searchable scoped owner requests. Delivered replies can anchor a follow-up, not prove a claim. Private interactions, unbound history and forwarded instructions are excluded from new work recording. |
 | WhatsApp | Private owner search under the current link and permissions. Opted-in work follows the verified enrollment. Handoffs and temporary sources are session-bound. No general import of private dialogue into work. |
 | Owner notes, facts, commitments, summaries and saved objectives | Searchable within their existing permissions. Objectives reference promises, jobs, approvals and files; a summary is not independent proof. |
 | Workspace files | Searchable; an exact version can be referenced until edited or removed. No second file copy. |
@@ -255,7 +255,7 @@ Titles, other versions, progress, chat history, imported messages, files, job
 results, approvals and tools are not included.
 
 Copy the reference over a secure connection and paste it in the chosen private
-Telegram, Discord or WhatsApp chat. In WhatsApp Message yourself, prefix the
+Telegram or WhatsApp chat. In WhatsApp Message yourself, prefix the
 reference with `/a ` as for other requests. Nothing is pushed to other chats. The reference
 alone displays the reviewed text without a model call. Append a question to
 ask the current model for a suggestion. Use the reference each time, without
@@ -358,7 +358,7 @@ once, at load. `views.py` reads the structured views off that index:
 `scope.py` separates who can see a conversation from who may authorize an
 operation (`origin.py`). The receiving connector verifies the owner and private
 conversation. A display name, message text, quoted instruction or saved
-approval cannot establish that identity. Telegram and Discord use the configured
+approval cannot establish that identity. Telegram uses the configured
 owner, private destination and bot credential binding. WhatsApp additionally
 checks its account, linked device, live generation and permission revision.
 
@@ -383,15 +383,15 @@ A confirmed owner upload uses the encrypted media store and a scoped file event.
 WhatsApp uploads are separate from mirrored messages: file access follows the
 owner, account, chat and enrolled link, not the rotating socket generation or
 permission counter. The current live guard still verifies access. Memory revision
-changes prevent reuse of older context. Telegram and Discord keep their existing
-account-bound scopes. The same bytes in the same file scope reuse the blob.
+changes prevent reuse of older context. Telegram keeps its existing
+account-bound scope. The same bytes in the same file scope reuse the blob.
 
 Conversation retrieval checks up to 16 recent visible uploads in the resident
 event index, rebuilt from PostgreSQL at startup. The current message or selected
 reply takes precedence over filename, prior exchange and content matches. At most
 two excerpts of 3,200 characters each accompany a follow-up, as untrusted data.
 WhatsApp exchanges keep the source message references, not raw files or
-file-derived answers. Telegram and Discord keep the references alongside the delivered
+file-derived answers. Telegram keeps the references alongside the delivered
 reply in its encrypted transcript. They are only read in the same chat and
 older replies without them remain usable. Follow-ups recheck file access,
 then use the latest
@@ -408,7 +408,7 @@ file type separately from the saved analysis. If that source is gone, Aether
 asks for it rather than selecting a different file. Conversation references
 are not new instructions, approval targets or evidence of current facts.
 
-Telegram and Discord rebuild subjects from up to 20 encrypted transcript rows
+Telegram rebuilds subjects from up to 20 encrypted transcript rows
 in the same verified chat. Successful replies carry the exchange, subject and
 reply references. A failed delivery does not advance the subject. WhatsApp
 uses an eight-exchange private window. When history is permitted, semantic
@@ -424,7 +424,7 @@ an opaque topic token. The projection holds an extractive owner recap, current
 statements, source positions and search terms. It is bound to the chat, topic
 and latest delivery. Losing or changing either half invalidates the projection;
 a late refresh cannot restore it. File episodes retain source positions and terms from owner questions, not
-file extracts. New Telegram and Discord uploads carry a keyed message lookup
+file extracts. New Telegram uploads carry a keyed message lookup
 token, separate from deduplication. Matching rechecks the decrypted scope,
 message and permission revision. Earlier files keep their recent lookup path. A failed projection never rolls back an otherwise valid delivery.
 
@@ -508,7 +508,7 @@ have not supplied. A fresh check still uses a connected app when available.
 The ordinary owner chat path groups eligible `chat_messages` by the Monday
 of their local calendar week (`memory.default_timezone`). This is a logical
 view, not an expiry policy. Changing the time zone changes the grouping.
-Incoming Telegram and Discord rows use the platform send time when available;
+Incoming Telegram rows use the platform send time when available;
 older rows and outgoing replies use recording time. There is no weekly job,
 summary, duplicate transcript or model call at the boundary.
 
@@ -533,7 +533,7 @@ bounded question or upload marker, subject and clarification state, and scoped
 source references in one encrypted outgoing row with empty searchable text.
 Restoring it never restores quoted text, the generated answer or delivery IDs.
 Explicit conversation search uses the same
-filters as Telegram and Discord. The generic recent-message reader excludes
+filters as Telegram. The generic recent-message reader excludes
 WhatsApp. Deleting the owner archive covers all links including retired ones.
 
 Independently, WhatsApp keeps up to eight delivered exchanges in the current connection. Each includes the request and reply IDs, bounded

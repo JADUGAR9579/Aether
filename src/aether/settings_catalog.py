@@ -258,18 +258,12 @@ SETTINGS_GROUPS: tuple[GroupSpec, ...] = (
     GroupSpec(
         key="messaging",
         title="Chat surfaces",
-        note="Each app needs a bot token and your personal user ID. Saving an owner ID restarts Aether. Send the bot a private message after restart.",
+        note="Link WhatsApp in Apps & Permissions. Telegram needs a bot token and your personal user ID. Saving an owner ID restarts Aether. Send the bot a private message after restart.",
         fields=(
             FieldSpec(
                 path="messaging.telegram.owner_id",
                 label="Telegram owner ID",
                 hint="Enter your numeric Telegram user ID. Only this account can approve requests in Telegram.",
-                note="Use your personal account ID. Reset restores the setup value.",
-            ),
-            FieldSpec(
-                path="messaging.discord.owner_id",
-                label="Discord owner ID",
-                hint="Enable Developer Mode in Discord, then choose Copy User ID on your profile.",
                 note="Use your personal account ID. Reset restores the setup value.",
             ),
             FieldSpec(
@@ -485,7 +479,7 @@ SETTINGS_GROUPS: tuple[GroupSpec, ...] = (
 # read plus settings_feed()'s own walk over every group) just to answer yes/no
 ALL_FIELD_PATHS: frozenset[str] = frozenset(
     field.path for group in SETTINGS_GROUPS for field in group.fields
-) | {"messaging.telegram.enabled", "messaging.discord.enabled"}
+) | {"messaging.telegram.enabled"}
 
 
 @dataclass(frozen=True)
@@ -533,12 +527,6 @@ CREDENTIALS: tuple[CredentialSpec, ...] = (
         label="Telegram bot token",
         hint="From the bot you made for Aether. Paste it here, then turn Telegram on above.",
         platform="telegram",
-    ),
-    CredentialSpec(
-        name="DISCORD_BOT_TOKEN",
-        label="Discord bot token",
-        hint="From the bot you added for Aether. Paste it here, then turn Discord on above.",
-        platform="discord",
     ),
     CredentialSpec(
         name="TAVILY_API_KEY",

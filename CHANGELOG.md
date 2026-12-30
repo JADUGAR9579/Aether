@@ -8,6 +8,12 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Telegram and WhatsApp are now the only chat apps. Remove Discord from saved
+  setup answers and local messaging and contacts settings. Revoke the old bot
+  token and remove `DISCORD_BOT_TOKEN` from the deployment. To switch to WhatsApp
+  on an existing instance, open Apps & Permissions and choose Connect. No data
+  migration is required.
+
 - Restart Aether to apply migration `047_discussion_topics`. It adds encrypted
   per-chat topics and source links. With history allowed, eligible earlier
   exchanges are indexed incrementally. No new provider, switch or key is
@@ -68,7 +74,7 @@ Notable changes to Aether are grouped by release. This project follows
   No database migration or new setting is needed.
 
 - Existing installations with unfinished workspace setup get a one-time
-  introduction in the next eligible private Telegram or Discord conversation.
+  introduction in the next eligible private Telegram conversation.
   Finished workspaces stay finished. No migration or new setting is needed.
   Your reasoning model interprets setup replies; direct answers become profile
   defaults immediately. Review or remove them in **Memory & Context**.
@@ -138,6 +144,11 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Added
 
+- Interactive Render deployments now offer a rotating WhatsApp QR code in the
+  terminal. Confirm the account there or skip and link later in the panel.
+  Existing links are detected automatically. Setup installs `segno` with pip
+  to draw the code locally without sending it to another service.
+
 - Conversation memory now keeps source-linked recaps, relationship notes,
   decisions and corrections beyond the recent window. Local word vectors
   help find earlier discussions. Aether can read the underlying exchanges
@@ -156,8 +167,8 @@ Notable changes to Aether are grouped by release. This project follows
   WhatsApp work follows the verified account link; temporary reviews expire
   on reconnect.
 
-- Search files from allowed WhatsApp chats and explicitly listed Telegram,
-  Discord and Gmail contacts by sender, message and contents. Ask about the
+- Search files from allowed WhatsApp chats and explicitly listed Telegram
+  and Gmail contacts by sender, message and contents. Ask about the
   file with its caption and replies, or request the saved original in your
   private owner chat. New downloads share the encrypted storage quota and
   analysis uses configured model providers.
@@ -167,14 +178,14 @@ Notable changes to Aether are grouped by release. This project follows
   works with or without embeddings. Delete the encrypted archive separately
   from imported chats in **Manage saved history**.
 
-- File follow-ups in WhatsApp, Telegram and Discord can use saved filenames,
+- File follow-ups in WhatsApp and Telegram can use saved filenames,
   message references and matching text from the same owner chat after restart,
   even with embeddings off. In personal WhatsApp use `/a` as a file caption or
   reply to the file with `/a` and a question. Existing storage limits apply.
 
 - [Conversation search](docs/quickstart.md#finding-a-past-conversation) finds
-  past messages and replies by topic, date or time in your private Telegram or
-  Discord chat. Monday starts a new week without interrupting follow-ups.
+  past messages and replies by topic, date or time in your private Telegram
+  chat. Monday starts a new week without interrupting follow-ups.
   Ordinary turns use a small rolling window rather than an entire session.
 
 - Reply to a message or file in a private Telegram or WhatsApp chat to ask
@@ -248,7 +259,7 @@ Notable changes to Aether are grouped by release. This project follows
   use the old value. One-off requests do not replace standing preferences.
 
 - In Memory & Context, choose private text chat before sending a Telegram
-  or Discord message, pause optional context, and preview what forgetting
+  message, pause optional context, and preview what forgetting
   affects. A change stops old retries and clears temporary context. Forgetting
   an event also removes its summaries and blocks reimport of that item.
 
@@ -273,7 +284,11 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Changed
 
-- WhatsApp, Telegram and Discord now follow recent subjects before searching
+- Local and Render setup can prepare WhatsApp alone or alongside Telegram.
+  Choose a personal account or a separate number, then scan the QR code in
+  Apps & Permissions after startup. No WhatsApp token is needed.
+
+- WhatsApp and Telegram now follow recent subjects before searching
   other apps. You can correct a detail, switch topics and return to an earlier
   discussion. Follow-ups can refer to items in a delivered list, keep exclusions
   and supply the missing reference after a clarification. This does not change
@@ -285,7 +300,8 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Fixed
 
-- New Telegram and Discord attachments can be reopened by source message
+- A successful alert delivery to WhatsApp now counts even without Telegram.
+- New Telegram attachments can be reopened by source message
   beyond the recent file window, including multiple files from one message.
 - A weak reference in a new request is less likely to carry over a previous
   attachment if topic selection times out. An unread saved quote can receive
@@ -346,7 +362,7 @@ Notable changes to Aether are grouped by release. This project follows
 - Forgetting a message with a verified exchange link now removes its linked
   reply from the transcript too, so it cannot repeat the forgotten message.
 
-- WhatsApp, Telegram and Discord can use the current conversation to find
+- WhatsApp and Telegram can use the current conversation to find
   related activity across connected apps without naming each app. Aether keeps
   the source of each match and distinguishes previous activity from a live
   check. Keyword and relationship matching work without Gemini embeddings.

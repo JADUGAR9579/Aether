@@ -1,11 +1,12 @@
 """Private preparation travels to all bound owner chats, never a group."""
 
 import json
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
 from eval_preparation import Simulation
-from fakes import FakeProvider, FakeSurfaceConnector
+from fakes import FakeProvider, linked_whatsapp
 from test_agent_loop import LoopKit
 from test_proactive_store import _claim, _make_store
 
@@ -13,37 +14,29 @@ from aether.agent.tools import register_native_tools
 from aether.api.routes import _task_status
 from aether.llm.types import ToolCall, Turn
 from aether.memory.access import at_revision
-from aether.origin import WhatsAppOrigin, owner_message, use_origin
+from aether.origin import owner_message, use_origin
 from aether.scope import use_scope
 
 
 def linked():
     kit = LoopKit(None)
-    for channel in ("telegram", "discord", "whatsapp"):
+    for channel in ("telegram", "whatsapp"):
         getattr(kit.loop._config.messaging, channel).enabled = True
     kit.connector.approval_destination = [1, 1]
-    other = FakeSurfaceConnector("discord")
-    other.approval_destination = [1, 23]
-    kit.loop._config.messaging.discord.owner_id = 1
-    wa = FakeSurfaceConnector("whatsapp")
-    wa.identity = WhatsAppOrigin("account", "owner", "owner", 5, 2, 1)
-    wa.approval_destination = wa.identity.destination
-    wa.sync = AsyncMock()
-    wa.sync.authorized.return_value = True
-    kit.loop._surfaces.add_connectors([other, wa])
-    return kit, other, wa
+    wa = linked_whatsapp()
+    kit.loop._surfaces.add_connectors([wa])
+    return kit, wa
 
 
-@pytest.mark.parametrize("target", ["telegram", "discord", "whatsapp"])
+@pytest.mark.parametrize("target", ["telegram", "whatsapp"])
 async def test_one_private_destination_and_no_fallback(target):
-    kit, other, wa = linked()
+    kit, wa = linked()
     fan = kit.loop._surfaces
     keys = {v: k for k, v in fan.draft_channels().items()}
     with use_scope(None):
         assert await fan.deliver_draft(keys[target], "Ready")
         assert [c.name for c in fan.connectors if c.sent] == [target]
         kit.connector.account_binding = ("replacement", "1")
-        other.approval_destination = [1, 24]
         wa.sync.authorized.return_value = False
         assert not await fan.deliver_draft(keys[target], "Secret")
         assert all("Secret" not in c.sent for c in fan.connectors)
@@ -51,7 +44,7 @@ async def test_one_private_destination_and_no_fallback(target):
 
 @pytest.mark.integration
 async def test_bound_draft_search_edit_stale_approval_and_delete(db):
-    kit, other, _ = linked()
+    kit, other = linked()
     loop = kit.loop
     scope = loop._surfaces.endpoint(kit.connector)
     store = _make_store(db)
@@ -92,10 +85,9 @@ async def test_bound_draft_search_edit_stale_approval_and_delete(db):
     ask = ToolCall("open", "drafts__inspect", {"draft_id": row.id})
     trace = []
     origin = owner_message({"surface": "telegram", "message_ids": ["123"]})
-    with use_origin(origin), use_scope(loop._surfaces.endpoint(kit.loop._surfaces.connectors[-1])):
-        assert not await store.saved_drafts(
-            loop._surfaces.endpoint(kit.loop._surfaces.connectors[-1]).key
-        )
+    relinked = replace(loop._surfaces.endpoint(other), link=99)
+    with use_origin(origin), use_scope(relinked):
+        assert not await store.saved_drafts(relinked.key)
         assert "Private reply" not in (await loop._execute(ask, trace=[])).content
     with at_revision(2):
         assert not await store.saved_drafts(scope.key)
@@ -174,7 +166,7 @@ async def test_worker_delivers_shared_draft_then_stays_quiet_after_restart(db, r
     from aether.proactive.budget import Budget
     from aether.proactive.worker import ProactiveWorker
 
-    kit, discord, wa = linked()
+    kit, wa = linked()
     wa.sync.authorized.return_value = not revoked
     fan = kit.loop._surfaces
     read = ToolCall("a", "email__get_message", {"message_id": "m1"})
@@ -213,31 +205,30 @@ async def test_worker_delivers_shared_draft_then_stays_quiet_after_restart(db, r
     assert await worker().cycle() == 1
     (row,) = await store.list()
     assert row.status == "done", row.result
-    assert kit.connector.sent == discord.sent and len(discord.sent) == 1
-    assert "Bring the blueprints." in discord.sent[0]
-    assert wa.sent == ([] if revoked else discord.sent)
-    assert len(row.plan["delivered"]) == (2 if revoked else 3)
-    assert ("2 of 3" if revoked else "delivered to all") in _task_status(row)
-    for c in (kit.connector, discord):
-        (original,) = await store.saved_drafts(fan.endpoint(c).key)
-        assert original.id == row.id
-    discord.account_binding = ("replacement", "2")
-    assert not await store.saved_drafts(fan.endpoint(discord).key)
+    assert len(kit.connector.sent) == 1
+    assert "Bring the blueprints." in kit.connector.sent[0]
+    assert wa.sent == ([] if revoked else kit.connector.sent)
+    assert len(row.plan["delivered"]) == (1 if revoked else 2)
+    assert ("1 of 2" if revoked else "delivered to all") in _task_status(row)
+    (original,) = await store.saved_drafts(fan.endpoint(kit.connector).key)
+    assert original.id == row.id
+    kit.connector.account_binding = ("replacement", "2")
+    assert not await store.saved_drafts(fan.endpoint(kit.connector).key)
     assert await worker().cycle() == 0
     sim.when += timedelta(days=1)
     assert await worker().cycle() == 1
     again = (await store.list())[0]
     assert not again.result and again.plan["follow_up"] == answer["follow_up"]
-    assert len(discord.sent) == 1 and not sim.writes
+    assert len(kit.connector.sent) == 1 and not sim.writes
 
 
 async def test_disabled_chat_is_not_a_private_destination():
-    kit, other, wa = linked()
-    kit.loop._config.messaging.discord.enabled = False
+    kit, wa = linked()
+    kit.loop._config.messaging.whatsapp.enabled = False
     fan = kit.loop._surfaces
-    assert set(fan.draft_channels().values()) == {"telegram", "whatsapp"}
-    assert not await fan.deliver_draft(fan.endpoint(other).key, "Secret")
-    assert not other.sent
+    assert set(fan.draft_channels().values()) == {"telegram"}
+    assert not await fan.deliver_draft(fan.endpoint(wa).key, "Secret")
+    assert not wa.sent
 
 
 @pytest.mark.parametrize("new_connection", [False, True])
@@ -341,7 +332,7 @@ async def test_direct_chat_delegation_is_automatic_and_merges_with_panel(db):
 
     from aether.agent.settings import Directions, Responsibility
 
-    kit, _, _ = linked()
+    kit, _ = linked()
     settings = _make_settings(db)
     fan = kit.loop._surfaces
     register_native_tools(

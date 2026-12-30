@@ -851,8 +851,7 @@ class EventStore:
             if prefs.restricted or rev != revision():
                 return
         sources = [
-            self._cipher.blind_token("source", name)
-            for name in ("telegram", "discord", "gmail", "whatsapp")
+            self._cipher.blind_token("source", name) for name in ("telegram", "gmail", "whatsapp")
         ]
         rows = await self._pool.fetch(
             "SELECT id, payload_enc, meta_enc, created_at FROM events WHERE source_token = ANY($1::bytea[]) AND ($2::bigint IS NULL OR id=$2) ORDER BY id DESC LIMIT 1000",
@@ -1086,7 +1085,7 @@ class EventStore:
 
     async def owner_uploads(self, refs):
         scope = current_scope()
-        if not scope or scope.surface not in ("telegram", "discord") or not refs:
+        if not scope or scope.surface != "telegram" or not refs:
             return []
         tags = [
             self._cipher.blind_token("upload.message", json.dumps([scope.surface, scope.key, ref]))

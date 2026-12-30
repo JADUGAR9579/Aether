@@ -280,7 +280,7 @@ class WhatsAppConnector(OwnerChat):
         return {
             "generation": self._lease.generation if binding else None,
             "account": masked(binding.account) if binding else None,
-            "mode": binding.mode if binding else None,
+            "mode": binding.mode if binding else self.config.messaging.whatsapp.mode,
             "state": self.state,
             "pairing_available": self.pairing_available,
             "ready": self.chat_ready,

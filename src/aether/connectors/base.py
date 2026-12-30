@@ -110,7 +110,7 @@ class InboundMessage:
     with the exact inbound that started it.
     """
 
-    surface: str  # "telegram" | "discord" | "whatsapp"
+    surface: str  # "telegram" | "whatsapp"
     handle: str
     text: str
     chat_ref: str  # opaque, surface-specific reply target

@@ -543,6 +543,25 @@ class FakeSurfaceConnector:
         self.results_presented.append((task_id, text, tuple(options)))
 
 
+def linked_whatsapp():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from aether.origin import WhatsAppOrigin
+
+    wa = FakeSurfaceConnector("whatsapp")
+    wa.identity = WhatsAppOrigin("account", "1", "1", 5, 2, 1)
+    wa.approval_destination = wa.identity.destination
+    wa.sync = SimpleNamespace(
+        version=1,
+        conversation=Mock(return_value=[]),
+        remember=Mock(),
+        authorized=AsyncMock(return_value=True),
+        recall=AsyncMock(return_value=""),
+    )
+    return wa
+
+
 class FakeSchedStore:
     """Scheduler-store double for worker tests: claims due, records marks."""
 

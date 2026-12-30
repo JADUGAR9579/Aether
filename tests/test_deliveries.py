@@ -48,7 +48,7 @@ async def test_a_sent_delivery_round_trips_with_its_message_id(db) -> None:
 @pytest.mark.integration
 async def test_a_failure_is_recorded_and_listed_as_undelivered(db) -> None:
     store = _store(db)
-    record = await store.record_queued("discord", "never arrived")
+    record = await store.record_queued("whatsapp", "never arrived")
     assert record is not None
 
     await store.mark_failed(record.id, "socket closed")

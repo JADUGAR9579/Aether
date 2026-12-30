@@ -54,8 +54,8 @@ def test_labels_are_owner_words_and_item_positions_are_displayed_order():
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("surface", ["telegram", "discord"])
-async def test_discussion_rebuild_and_source_removal(db, surface):
+async def test_discussion_rebuild_and_source_removal(db):
+    surface = "telegram"
     cipher = Cipher.from_b64(generate_key_b64())
     scope = RecallScope(surface, "owner", "account", "chat", "1")
     chat = ChatHistory(db, cipher)
@@ -208,12 +208,12 @@ async def test_upgraded_pairs_rebuild_and_do_not_duplicate_sources(db):
     from aether.memory import storage
 
     cipher = Cipher.from_b64(generate_key_b64())
-    scope = RecallScope("discord", "u", "a", "c", "1")
+    scope = RecallScope("telegram", "u", "a", "c", "1")
     token = cipher.blind_token("chat.scope", scope.key)
     chat = ChatHistory(db, cipher)
     with use_scope(scope):
-        await chat.append("discord", "in", "Choose a vehicle", exchange="a")
-        await chat.append("discord", "out", "1. Train\n2. Bicycle", exchange="a")
+        await chat.append("telegram", "in", "Choose a vehicle", exchange="a")
+        await chat.append("telegram", "out", "1. Train\n2. Bicycle", exchange="a")
         await chat.discussions.task
         await db.execute("UPDATE chat_messages SET topic_token=NULL WHERE scope_token=$1", token)
         assert not await storage.topic_page(db, token, 2**63 - 1)

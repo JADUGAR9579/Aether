@@ -5,7 +5,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
-from fakes import FakeProvider, FakeSurfaceConnector
+from fakes import FakeProvider, linked_whatsapp
 from test_agent_loop import _msg
 from test_api_routes import _app, _client
 from test_memory_access import AUTH, _chat
@@ -30,10 +30,8 @@ async def linked(db):
     loop = kit.loop
     loop._config.continuity_ceiling = "handoff"
     kit.connector.approval_destination = [1, "1"]
-    kit.home = FakeSurfaceConnector("discord")
-    kit.home.approval_destination = [1, 1]
-    kit.home.handoff_session = kit.connector.handoff_session = "started"
-    loop._config.messaging.discord.owner_id = 1
+    kit.home = linked_whatsapp()
+    kit.connector.handoff_session = "started"
     loop._surfaces.add_connectors([kit.home])
     kit.store = loop._work = WorkStore(
         access, enabled=True, endpoints=lambda: loop._surfaces.handoff_endpoints()
@@ -44,9 +42,9 @@ async def linked(db):
         await kit.store.change(
             kit.key,
             start("secret title").model_copy(update={"objective": "Review the plan"}),
-            home=kit.scope.key,
+            home=kit.scope.work_key,
         )
-        await kit.store.change(uuid4(), start("other work"), home=kit.scope.key)
+        await kit.store.change(uuid4(), start("other work"), home=kit.scope.work_key)
         await kit.store.change(
             kit.key, change("add_output", 1, title="hidden name", draft="old words")
         )
@@ -104,7 +102,9 @@ async def test_verified_handoff_is_transient_and_returns_to_original_work(linked
     assert kit.connector.sent[-1] == "This reference is unavailable. Check Tasks."
     await kit.store.change(kit.key, change("select", 5))
     with at_revision(1):
-        assert (await kit.store.inspect(home=kit.scope.key, key=kit.key))["items"][0]["selected"]
+        assert (await kit.store.inspect(home=kit.scope.work_key, key=kit.key))["items"][0][
+            "selected"
+        ]
 
 
 async def test_preview_requires_panel_and_binds_exact_subset_and_destination(linked, db):
@@ -121,7 +121,7 @@ async def test_preview_requires_panel_and_binds_exact_subset_and_destination(lin
         assert page["destinations"] == [
             {"endpoint": "telegram", "plain": "Telegram private chat for account 1"}
         ]
-        assert (await post("preview_handoff", endpoint="discord")).status_code == 409
+        assert (await post("preview_handoff", endpoint="whatsapp")).status_code == 409
         assert (await post("preview_handoff", **dict(TARGET, version=1))).status_code == 409
         preview = await post("preview_handoff", **TARGET)
         assert preview.headers["cache-control"] == "no-store"
@@ -130,7 +130,7 @@ async def test_preview_requires_panel_and_binds_exact_subset_and_destination(lin
         assert (await post("handoff", endpoint="telegram", review=review)).status_code == 409
         with at_revision(1), pytest.raises(AccessChanged):
             await kit.store.change(
-                kit.key, change("handoff", 3, review=review, **TARGET), home=kit.scope.key
+                kit.key, change("handoff", 3, review=review, **TARGET), home=kit.scope.work_key
             )
         kit.connector.account_binding = ("new", "2")
         assert (await post("handoff", review=review, **TARGET)).status_code == 409
@@ -259,7 +259,7 @@ async def test_restricted_sources_and_size_boundary(linked, db):
         key = uuid4()
         await store.change(key, start("Panel").model_copy(update={"objective": secret}))
         with pytest.raises(OutputUnavailable):
-            await store.change(key, change("preview_handoff", 1, endpoint="discord"))
+            await store.change(key, change("preview_handoff", 1, endpoint="whatsapp"))
     key = uuid4()
     await store.change(key, start("Panel"))
     await store.change(
@@ -270,20 +270,20 @@ async def test_restricted_sources_and_size_boundary(linked, db):
     )
     with pytest.raises(AccessChanged):
         await store.change(
-            key, change("preview_handoff", 2, endpoint="discord", output=2, version=1)
+            key, change("preview_handoff", 2, endpoint="whatsapp", output=2, version=1)
         )
     draft = "é" * 900
     await store.change(key, change("add_output", 2, title="Long draft", draft=draft))
     with pytest.raises(OutputUnavailable):
         await store.change(
-            key, change("preview_handoff", 3, endpoint="discord", output=3, version=1)
+            key, change("preview_handoff", 3, endpoint="whatsapp", output=3, version=1)
         )
-    before = await store.change(key, change("preview_handoff", 3, endpoint="discord"))
+    before = await store.change(key, change("preview_handoff", 3, endpoint="whatsapp"))
     with pytest.raises(AccessChanged):
         await store.change(key, change("handoff", 3, endpoint="telegram", review=before["review"]))
-    await store.change(key, change("handoff", 3, endpoint="discord", review=before["review"]))
+    await store.change(key, change("handoff", 3, endpoint="whatsapp", review=before["review"]))
     code = (await store.inspect(key=key))["items"][0]["handoff"]["command"]
-    await ask(linked, code, surface="discord")
+    await ask(linked, code, surface="whatsapp", whatsapp=linked.home.identity)
     assert linked.home.sent == ["Objective: Review Panel"] and not linked.connector.sent
     async with store.access.change(LEGACY.model_copy(update={"private": True})):
         pass

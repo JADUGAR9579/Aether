@@ -146,10 +146,14 @@ The manual paths, for the record:
   won't have (no Node for `npx …`, for example) — run stdio servers on
   your own machine and expose them over HTTP, or stick to remote ones on
   the hosted instance. Locally, stdio servers work as configured.
-- **Telegram / Discord**: paste the bot token into `/apps` and the walk
-  flips the toggle itself (or put the tokens in the dashboard env vars and
-  flip the matching `enabled: true` in `config.yaml`). Both use outbound
-  connections, so neither needs a public webhook URL.
+- **Telegram**: select it in setup and provide the bot token and your numeric
+  user ID. You can also connect it in Settings under Credentials and Chat surfaces.
+- **WhatsApp**: choose a personal account or a separate number in setup. After
+  an interactive Render deployment, choose **Show QR code here**. To link later,
+  open **Apps & Permissions → WhatsApp → Connect** in the panel instead.
+  Scan the QR code under **Linked devices** on your phone,
+  confirm the account and finish the access or verification prompts. No bot token
+  or public webhook is needed. See [WhatsApp](docs/channels/index.md#whatsapp-owner-chat).
 - **The companion** (`companion/aether_snap.py`) runs on **your machine**,
   not on Render — it needs your screen. It has its own token flag:
   `python companion/aether_snap.py --url https://<your-app>.onrender.com \

@@ -299,7 +299,7 @@ class AlertEngine:
                 continue
             await require_access()
             refs = await self._notify(text, urgent=salience, channel=alert.spec.channel)
-            if refs and any(refs.get(name) for name in ("telegram", "discord")):
+            if refs and any(refs.get(name) for name in ("telegram", "whatsapp")):
                 await self._store.finish_delivery(alert, ids)
                 if alert.spec.is_reminder:
                     self._active = [item for item in self._active if item.id != alert.id]

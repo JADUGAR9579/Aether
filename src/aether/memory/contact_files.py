@@ -115,7 +115,7 @@ class ContactFiles:
                     account = await self.mail_account() if self.mail_account else ""
                 if not account or account != m.get("mail_account"):
                     continue
-            if event.source in ("telegram", "discord"):
+            if event.source == "telegram":
                 connector = connectors.get(event.source)
                 binding = getattr(connector, "account_binding", None)
                 platform = getattr(self.surfaces.messaging, event.source, None)

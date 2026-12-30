@@ -86,8 +86,8 @@ def test_exact_issue_reference_is_a_link_but_the_same_number_is_not():
     ] == [1]
 
 
-@pytest.mark.parametrize("surface", ["telegram", "discord"])
-async def test_followup_retrieves_linked_apps_without_embeddings(surface):
+async def test_followup_retrieves_linked_apps_without_embeddings():
+    surface = "telegram"
     transcript = FakeTranscript(
         [{"surface": surface, "direction": "in", "exchange": "previous", "text": EARLIER}]
     )

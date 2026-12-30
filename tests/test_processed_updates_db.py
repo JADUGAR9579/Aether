@@ -24,7 +24,7 @@ async def test_the_first_sighting_wins_and_the_duplicate_loses(db) -> None:
     assert await ledger.record("telegram", 10) is False  # the redelivery
     # each source keeps its own ledger — the same numeric id on another
     # platform is a different update
-    assert await ledger.record("discord", 10) is True
+    assert await ledger.record("whatsapp", 10) is True
 
 
 async def test_rows_older_than_the_window_are_forgotten(db) -> None:

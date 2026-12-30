@@ -123,10 +123,9 @@ def chat_origin(
         not owner_id
         or actor_id != owner_id
         or not chat_ref
-        or surface not in ("telegram", "discord")
+        or surface != "telegram"
+        or chat_ref != str(actor_id)
     ):
-        return None
-    if surface == "telegram" and chat_ref != str(actor_id):
         return None
     return owner_message(
         {

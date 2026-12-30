@@ -24,7 +24,6 @@ from .plan import SetupPlan
 from .prompts import UI, ask_secret, ask_text, select_many, select_one
 from .validation import (
     database_error,
-    discord_token_error,
     embedding_key_error,
     model_key_error,
     render_api_key_error,
@@ -126,7 +125,9 @@ def choice_stage(
         setattr(ctx.plan, attribute, keys[picked])
 
     def autofill(ctx: SetupContext) -> None:
-        if getattr(ctx.plan, attribute) not in keys:
+        if not getattr(ctx.plan, attribute) or (
+            attribute != "whatsapp_mode" and getattr(ctx.plan, attribute) not in keys
+        ):
             setattr(ctx.plan, attribute, keys[default])
 
     return Stage(name, run, autofill, visible)
@@ -161,8 +162,9 @@ def multi_stage(
 
     def autofill(ctx: SetupContext) -> None:
         # Keep whatever the answers file or the defaults set.
-        current = getattr(ctx.plan, attribute)
-        setattr(ctx.plan, attribute, [value for value in current if value in values])
+        if attribute != "channels":
+            current = getattr(ctx.plan, attribute)
+            setattr(ctx.plan, attribute, [value for value in current if value in values])
 
     return Stage(name, run, autofill)
 
@@ -585,12 +587,13 @@ def build_flow(ctx: SetupContext) -> list[Stage]:
             visible=lambda c: c.has_channel("telegram"),
             validate=owner_id_error,
         ),
-        text_stage(
-            "discord_owner_id",
-            "Your numeric Discord user ID (Enter to enroll later in Settings)",
-            attribute="discord_owner_id",
-            visible=lambda c: c.has_channel("discord"),
-            validate=owner_id_error,
+        choice_stage(
+            "whatsapp_mode",
+            "Which WhatsApp account will you link?",
+            _state_choices(catalogs.WHATSAPP_MODES),
+            attribute="whatsapp_mode",
+            visible=lambda c: c.has_channel("whatsapp"),
+            hint="  WhatsApp uses an unofficial client. Link it by QR code in the panel after startup.",
         ),
         choice_stage(
             "plan",
@@ -677,15 +680,6 @@ def build_flow(ctx: SetupContext) -> list[Stage]:
             hint="  https://t.me/BotFather",
             required=True,
             validate=telegram_token_error,
-        ),
-        secret_stage(
-            "discord_token",
-            "DISCORD_TOKEN",
-            "Discord bot token",
-            visible=lambda c: c.has_channel("discord"),
-            hint="  https://discord.com/developers/applications",
-            required=True,
-            validate=discord_token_error,
         ),
     ]
     return flow

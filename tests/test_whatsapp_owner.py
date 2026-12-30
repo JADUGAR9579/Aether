@@ -5,7 +5,7 @@ import base64
 from unittest.mock import AsyncMock
 
 import pytest
-from fakes import FakeProvider, FakeRegistry, FakeSurfaceConnector
+from fakes import FakeProvider, FakeRegistry
 from test_proactive_store import _claim, _make_store
 from test_whatsapp_sync import ACCOUNT, CHAT, file, message
 from test_whatsapp_sync import link as link
@@ -274,18 +274,9 @@ async def respond(wa, ref, word="Approve", key="answer", **kwargs):
 async def test_shared_reviews(chat, db):
     wa, b, kit, writes = chat
     loop = kit.loop
-    discord = FakeSurfaceConnector("discord")
-    discord.approval_destination = [2, 123]
-    loop._config.messaging.discord.owner_id = 2
-    loop._surfaces.add_connectors([discord])
     first = await propose(kit, "first")
     second = await propose(kit, "second")
-    assert (
-        len(kit.connector.approvals_presented)
-        == len(discord.approvals_presented)
-        == len(b.sent)
-        == 2
-    )
+    assert len(kit.connector.approvals_presented) == len(b.sent) == 2
     ref = b.sent[0].operation
     row = await db.fetchrow("SELECT * FROM whatsapp_prompts WHERE approval_id=$1", first)
     assert ref.encode() not in row["record_enc"] and ACCOUNT.encode() not in row["record_enc"]

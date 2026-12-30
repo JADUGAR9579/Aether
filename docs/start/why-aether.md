@@ -23,7 +23,7 @@ rule can override those defaults. Review the permissions you grant each app.
 ## What approval covers
 
 Aether stores the proposed call encrypted and can continue other work while it
-waits. Review the details in Telegram or Discord. Approving authorizes that one
+waits. Review the details in Telegram or WhatsApp. Approving authorizes that one
 call. Deny it if the recipient, content, or timing is wrong. Requests expire
 after 24 hours by default.
 
