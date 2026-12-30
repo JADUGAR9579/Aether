@@ -85,8 +85,8 @@ protection and the existing receipt checks. A read that needs approval still
 requires a single-use review, not a write receipt. Passive planning also requires
 an explicit manifest declaration and the worker's existing restrictions.
 
-The encrypted temporary-source store is **disabled for collection**. No setting
-can opt in yet. Offline checks exercise references to versioned workspace files
+With ongoing work enabled, the encrypted temporary-source store can keep
+references to versioned workspace files
 and whole paragraphs from explicitly public, direct HTTPS plain-text responses.
 A reference does not copy the file. A web excerpt is historical, not proof of
 current state. Excerpts are limited to 4 KiB each and labelled when incomplete.
@@ -94,16 +94,15 @@ Copies expire within 24 hours, with limits of three per exchange, 16 per source,
 64 per conversation and 512 per installation. Sealed bodies and exchange links
 share a 2 MiB limit or the configured storage quota if smaller. Memory & Context
 can inspect or remove a temporary copy without deleting the original. Changes to
-the workspace file remove its references. Automatic cross-turn search of these
-copies remains disabled in this build.
+the workspace file remove its references. A later turn may reuse eligible
+material in the same scope. A WhatsApp reconnect ends temporary source access.
 
-The offline continuity checks exercise a shared reader for chat and permitted
-memory searches. It checks the selected objective, a verified reply, compatible
+Ongoing work uses a shared reader for chat and permitted memory searches. It checks the selected objective, a verified reply, compatible
 active work and recent exchanges before ranking older material in the same
 conversation. The search window covers up to 64 transcript rows; earlier owner
 requests can supply context, but assistant replies are not evidence. A missing
 or disabled query pipeline narrows the search rather than widening the audience.
-WhatsApp continues to use its separate private path.
+WhatsApp uses the shared work reader but retains its own private dialogue window.
 
 Workspace context, objective details, earlier requests, facts and passages share
 the configured retrieval budget. Search results still have the usual per-turn
@@ -116,27 +115,25 @@ which operations need approval.
 
 #### Continuity controls and tested limits
 
-**Availability:** The deployment limit is off in this build. Existing memory,
-profile, reminders and scheduling controls still apply. New ongoing work is
-restricted to offline evaluation pending blind human review. There is no
-supported configuration override to unlock it. See [memory choices](../reference/configuration.md#memory-choices-and-recovery)
-for upgrade and recovery instructions.
-
-The following matrix distinguishes existing features from offline checks.
-The latter use disposable Postgres, synthetic sources and model doubles.
-Each wider choice needs a separate owner decision in Memory & Context.
+**Availability:** The default deployment ceiling permits all four levels.
+A fresh database starts at that ceiling (Delegation by default). An upgrade
+never raises an existing choice. The owner can change levels in **Memory &
+Context**. Lowering the ceiling withdraws higher levels at restart. See
+[memory choices](../reference/configuration.md#memory-choices-and-recovery)
+for upgrade and recovery instructions. The checks below use disposable
+PostgreSQL, synthetic sources and model doubles, not a human quality review.
 No choice approves a tool, adds a linked account or increases a budget.
 
 | Capability | Control and limit | Regression test |
 | --- | --- | --- |
-| Existing private text | Select Private chat before sending on Telegram or Discord. Turn it off to resume normal chat. | `test_private_mode_before_commands_attachments_and_timeout` |
+| Existing private text | Select Private chat before sending on Telegram. Turn it off to resume normal chat. | `test_private_mode_before_commands_attachments_and_timeout` |
 | Existing corrections | Review a claim in Memory & Context; edit or remove its standing profile entry. A local exception is not a standing change. | `test_owner_correction_reaches_next_turn_without_relearning_exception` |
-| Offline: ongoing work | Turn off ongoing work to stop scoped continuity. Forget individual temporary sources in Memory & Context. Web passages expire within 24 hours; up to 4 KiB each, three per exchange, 64 per chat, 512 total or 2 MiB, whichever binds first. | `test_recover_omitted_passage_without_project` |
-| Offline: versions | Review, select or remove versions in Tasks. Up to eight outputs with eight versions each; text drafts up to 8 KiB. Export is a separate, single-use review. | `test_review_binds_content_version_destination_and_consumes_once` |
-| Offline: methods | Review or remove in Tasks. Reduce to ongoing work to stop learning. Only eligible new thread messages feed automatic digests. | `test_owner_review_is_sealed_bounded_and_reversible` |
-| Offline: handoff | Revoke in Tasks or reduce to methods. One verified private destination, 15 minutes, at most 1,800 bytes of objective and optional text. No transcript or authority transfer. | `test_verified_handoff_is_transient_and_returns_to_original_work` |
-| Offline: draft checks | Start or stop in Tasks. One to three local checks on one reviewed version, lasting at most 72 hours. No general autonomous execution. | `test_owner_control_wins_over_worker_checkpoint` |
-| Offline: attention | Review privately in Tasks. Briefs and interruptions require separate choices. Mute, snooze or stop review. Reduce to handoff to withdraw all new background work. | `test_withdrawing_delegation_stops_checks_and_notices_until_new_review` |
+| ongoing work | Turn off ongoing work to stop scoped continuity. Forget individual temporary sources in Memory & Context. Web passages expire within 24 hours; up to 4 KiB each, three per exchange, 64 per chat, 512 total or 2 MiB, whichever binds first. | `test_recover_omitted_passage_without_project` |
+| versions | Review, select or remove versions in Tasks. Up to eight outputs with eight versions each; text drafts up to 8 KiB. Export is a separate, single-use review. | `test_review_binds_content_version_destination_and_consumes_once` |
+| methods | Review or remove in Tasks. Reduce to ongoing work to stop learning. Only eligible new thread messages feed automatic digests. | `test_owner_review_is_sealed_bounded_and_reversible` |
+| handoff | Revoke in Tasks or reduce to methods. One verified private destination, 15 minutes, at most 1,800 bytes of objective and optional text. No transcript or authority transfer. | `test_verified_handoff_is_transient_and_returns_to_original_work` |
+| draft checks | Start or stop in Tasks. One to three local checks on one reviewed version, lasting at most 72 hours. No general autonomous execution. | `test_owner_control_wins_over_worker_checkpoint` |
+| attention | Review privately in Tasks. Briefs and interruptions require separate choices. Mute, snooze or stop review. Reduce to handoff to withdraw all new background work. | `test_withdrawing_delegation_stops_checks_and_notices_until_new_review` |
 
 On Linux x86-64 with Python 3.14, the fixed offline replay matched 78 of
 94 scenarios (22 of 26 held out), versus 68 of 94 on the frozen baseline.
@@ -154,13 +151,13 @@ regression observations, not evidence of answer quality or live performance.
 
 Searchable means an authorized search can use the existing record. A reference
 points to a separately controlled record; a live check needs the original source.
-These are upper bounds, not permission to collect. New objective links, temporary
-sources and automatic continuity are still restricted to offline checks.
+These are upper bounds, not permission to collect. Objective links, temporary
+sources and ongoing work require the relevant owner choices.
 
 | Source | Supported use and limits |
 | --- | --- |
-| Telegram and Discord | Searchable scoped owner requests. Delivered replies can anchor a follow-up, not prove a claim. Private interactions, unbound history and forwarded instructions are excluded from new work recording. |
-| WhatsApp | Separate private search under the current link and chat permissions. No generic transcript, excerpt or objective capture. |
+| Telegram | Searchable scoped owner requests. Delivered replies can anchor a follow-up, not prove a claim. Private interactions, unbound history and forwarded instructions are excluded from new work recording. |
+| WhatsApp | Private owner search under the current link and permissions. Opted-in work follows the verified enrollment. Handoffs and temporary sources are session-bound. No general import of private dialogue into work. |
 | Owner notes, facts, commitments, summaries and saved objectives | Searchable within their existing permissions. Objectives reference promises, jobs, approvals and files; a summary is not independent proof. |
 | Workspace files | Searchable; an exact version can be referenced until edited or removed. No second file copy. |
 | Connected mail, calendars, documents, feeds and other indexed events | Searchable where already imported and allowed. Current state needs a live check. Unindexed connector responses, remote tools and searches are live only. |
@@ -170,7 +167,7 @@ sources and automatic continuity are still restricted to offline checks.
 | Settings, available tools, account permissions and volatile values | Live only for current answers and actions. Secrets are excluded. |
 | Alerts, reminders, scheduled and background runs, approvals, actions and deliveries | Check the authoritative status or receipt. No replay from trace text, model notes, tool arguments or temporary page cursors. |
 
-For a selected objective the offline reader keeps up to 16 recent operation
+For a selected objective the scoped reader keeps up to 16 recent operation
 references. It checks decisions and receipts together when reopening work,
 including after a restart. Missing or expired records cannot confirm success.
 An action can succeed even if the answer never arrives. An unanswered question
@@ -178,7 +175,7 @@ is not consent, and a receipt never finishes the objective by itself. An
 interrupted write without confirmation needs review, not an automatic resend.
 Forgetting the objective removes the links, not the execution records.
 
-In these checks, reply **Why did you use this?** to a recent answer or open
+Reply **Why did you use this?** to a recent answer or open
 its decision trace to see which sources were included and why. This describes
 available context, not private reasoning. Use Memory & Context to remove a
 temporary source. A failed scoped answer is not resent from a saved copy that
@@ -197,16 +194,14 @@ provider call. It works independently of vector search. The packaged
 `focus_words.LICENSE` credits the source; `scripts/build_focus_words.py`
 reproduces the table. Without it, exact matching remains available.
 
-**Saved objectives are disabled for collection and use in this build.**
-There is no opt-in setting yet. Startup creates an empty encrypted store;
-ordinary questions never create objectives. Offline checks use the Tasks
-panel and direct owner chat changes. The panel is the owner's management view;
+**Saved objectives** require ongoing work. Ordinary questions do not create
+objectives. Use Tasks or request a change in the original private chat. The panel is the owner's management view;
 a chat can only inspect its own work. A revision conflict requires a fresh
 review. The sealed working set holds up to five recent objectives and eight
 reply references per conversation. Automatic selection expires after a day;
 an older reply must still match a delivered reference and an eligible item.
 
-In offline checks, a matching project name can switch away from a previous
+A matching project name can switch away from a previous
 selection. A verified reply stays with its original work. A comparison can
 include up to three matching active or waiting objectives from the same
 conversation, with up to four recent linked owner messages from the last
@@ -226,7 +221,7 @@ clears temporary context and stops pending reply retries; separate messages,
 linked records, approvals, receipts and backups may remain. The authenticated
 panel can inspect, cancel and forget existing work even with collection off.
 
-**Output review is also disabled in this build.** In offline trials, Tasks
+**Output review** is part of ongoing work. Tasks
 keeps up to eight named outputs per objective and eight versions per output.
 An original text draft (up to 8 KiB of UTF-8) lives inside the encrypted work
 record. On a panel objective the owner may instead reference an accessible
@@ -250,17 +245,18 @@ sources, separate approvals, backups or downloaded copies. Forgetting the
 objective also removes its outputs. Removing outputs remains available while
 collection is off.
 
-**Private handoffs are disabled in this build.** In offline trials, open an
+**Private handoffs** require the handoff choice or higher. Open an
 active or waiting objective in Tasks and choose **Prepare handoff**. Start a
 private conversation on each enrolled chat first. Choose another verified
 owner chat, review the objective alone or with one selected text draft (1,800
 UTF-8 bytes total), and allow access for 15 minutes. Only include original
 text you intend to share. A pending revision request blocks sharing that draft.
 Titles, other versions, progress, chat history, imported messages, files, job
-results, approvals and tools are not included. WhatsApp is not eligible.
+results, approvals and tools are not included.
 
 Copy the reference over a secure connection and paste it in the chosen private
-Telegram or Discord chat. Nothing is pushed to other chats. The reference
+Telegram or WhatsApp chat. In WhatsApp Message yourself, prefix the
+reference with `/a ` as for other requests. Nothing is pushed to other chats. The reference
 alone displays the reviewed text without a model call. Append a question to
 ask the current model for a suggestion. Use the reference each time, without
 quoting, forwarding or attaching files. This does not move conversation focus,
@@ -322,6 +318,12 @@ encrypted store under a separate keyring.
 | `context.py` | Assembles the prompt context |
 | `views.py` | Structured views read off the resident index |
 | `focus.py` | One sealed working set per chat |
+| `conversation.py` | Selects a recent or recovered subject before retrieval |
+| `chat/discussions.py` | Indexes delivered pairs for private, bounded topic recovery |
+| `memory/topic_state.py` | Stores sealed source-linked topics and computes local semantic matches |
+| `memory/coordinator.py` | Allocates room for references, complete update blocks and recent dialogue |
+| `memory/topic_review.py` | Revalidates opt-in work previews and exposes only change versions to work review |
+| `memory/discussions.py` | Validates annotations and reconstructs discussion state from available sources |
 | `recall.py` | Scoped objective, conversation and source lookup for owner turns |
 | `work.py` | Owner-confirmed objectives and revision checks, independent of job execution |
 | `conclusions.py` | Caches state-of-now answers with `as_of` and `valid_until` |
@@ -356,7 +358,7 @@ once, at load. `views.py` reads the structured views off that index:
 `scope.py` separates who can see a conversation from who may authorize an
 operation (`origin.py`). The receiving connector verifies the owner and private
 conversation. A display name, message text, quoted instruction or saved
-approval cannot establish that identity. Telegram and Discord use the configured
+approval cannot establish that identity. Telegram uses the configured
 owner, private destination and bot credential binding. WhatsApp additionally
 checks its account, linked device, live generation and permission revision.
 
@@ -365,7 +367,7 @@ checks its account, linked device, live generation and permission revision.
 | Transcript, recent attachment, focus, query rewrite, state answer and retry history | Same verified owner conversation only. Legacy rows without a binding are not assigned to a chat. |
 | Chat events, files, search chunks, activity details and pending requests | Filter before model use, including direct lookups and the vector-only fallback. Shared summary and enrichment jobs skip private chat input. |
 | Workspace, approved profile and connected owner sources | Existing owner-wide inputs, not a copy of other chats. Anonymous jobs do not inherit an owner message or a chat transcript. |
-| WhatsApp private recall | Native authorized conversation path only. No generic transcript, focus, search index or provider retry history. |
+| WhatsApp private recall | Owner transcript scoped to the enrolled link under shared memory controls. Imported messages remain on the native authorized path. No shared index, focus or provider retry history. |
 | Replies, approval cards, delayed sends and quiet-hour notes | Check the original destination again before sending. Owner-wide notifications can still go to verified owner endpoints. |
 
 The automatic upgrade adds nullable keyed tokens to `chat_messages` and
@@ -381,8 +383,8 @@ A confirmed owner upload uses the encrypted media store and a scoped file event.
 WhatsApp uploads are separate from mirrored messages: file access follows the
 owner, account, chat and enrolled link, not the rotating socket generation or
 permission counter. The current live guard still verifies access. Memory revision
-changes prevent reuse of older context. Telegram and Discord keep their existing
-account-bound scopes. The same bytes in the same file scope reuse the blob.
+changes prevent reuse of older context. Telegram keeps its existing
+account-bound scope. The same bytes in the same file scope reuse the blob.
 
 Conversation retrieval checks up to 16 recent visible uploads in the resident
 event index, rebuilt from PostgreSQL at startup. The current message or selected
@@ -399,12 +401,97 @@ text present in the current model input, not the filename or earlier caption.
 
 #### Conversation-aware search
 
-On WhatsApp, Telegram and Discord, the current request controls the operation.
-A quote or an earlier question from the same permitted conversation can supply
-a search hint for a short follow-up. Hints do not authorize actions, resolve
-approval targets or enter the shared rewrite cache. The scoped work allocator
-uses only questions that fit its authorized context. A new subject can replace
-the hint. Explicit searches remain independent of the automatic context.
+Aether resolves the current subject before searching other apps. A new file or
+explicit reply takes priority. Short follow-ups can reuse an earlier file even
+when the question shares no words with its description. The model receives the
+file type separately from the saved analysis. If that source is gone, Aether
+asks for it rather than selecting a different file. Conversation references
+are not new instructions, approval targets or evidence of current facts.
+
+Telegram rebuilds subjects from up to 20 encrypted transcript rows
+in the same verified chat. Successful replies carry the exchange, subject and
+reply references. A failed delivery does not advance the subject. WhatsApp
+uses an eight-exchange private window. When history is permitted, semantic
+selection can refill it from encrypted text exchanges and file references after
+a reconnect. Exact WhatsApp source references are checked against PostgreSQL
+in the current upload scope, even outside the recent index. A missing source
+cannot contribute its archived question. A failed selector cannot silently
+choose an archived thread.
+
+With history allowed, a delivered pair can update one encrypted record in
+`discussion_topics` before the chat window rolls over. Each source receives
+an opaque topic token. The projection holds an extractive owner recap, current
+statements, source positions and search terms. It is bound to the chat, topic
+and latest delivery. Losing or changing either half invalidates the projection;
+a late refresh cannot restore it. File episodes retain source positions and terms from owner questions, not
+file extracts. New Telegram uploads carry a keyed message lookup
+token, separate from deduplication. Matching rechecks the decrypted scope,
+message and permission revision. Earlier files keep their recent lookup path. A failed projection never rolls back an otherwise valid delivery.
+
+Background maintenance revisits up to 32 unindexed deliveries per pass and
+computes semantic hints from the bundled English word vectors for recent
+recaps, locally, without a provider call. Matching combines word overlap,
+vector proximity and recency. It scans encrypted topic pages under a time
+budget, not an unlimited prompt or a guaranteed exhaustive search. Other
+languages can use text matches and the configured reasoning model. Separately,
+a local background task indexes up to 2,048 recent
+outgoing rows for the active chat. It keeps row IDs, flags and process-local
+hashes, not plaintext or model-generated profiles. On a cold start or missed
+update the next eligible turn refreshes the index. Word overlap, recent subjects
+and saved file links nominate candidates. The index is not a source: Aether
+reopens encrypted pairs, checks scope and filters missing uploads before model
+selection. This is bounded retrieval, not exhaustive semantic search. Explicit
+discussion search reads matching ordinary pairs only, not file turns. It uses
+the same owner-only guard as conversation search and never runs in a background
+job or bypasses the scoped work reader. Date filters belong to transcript search.
+
+The ordinary reply can include an optional discussion update. Aether keeps
+only verbatim owner excerpts for decisions, constraints, preferences, corrections,
+relationships and open questions. A correction can supersede only numbered
+statements from that subject; unrelated claims remain. It validates result labels against the delivered text,
+recognizes simple lists even without an update, and binds exclusions and
+question resolutions to the prior exchange and displayed positions. At read
+time it folds the selected episodes in order. A newer list has its own numbering.
+Labels are context, not verified facts, a permission change or a monitoring
+request. Proposals are not shown in tool traces. File discussions use source
+references instead of ordinary annotations. The model uses the existing
+interfaces: select focus with the resolver, recall via discussion search,
+request paired excerpts with `episodes`, propose updates on delivery, and
+reopen evidence with the authorized file or document reader. No model gets
+direct database writes or access to another private chat.
+
+With handoff consent the authenticated owner can review a bounded text-only
+recap in Tasks. Confirmation rechecks the chat session, topic version and
+access revision. Saving creates a separate editable panel objective; deletion
+of the transcript invalidates its source link but not this owner-approved copy.
+Sharing requires its own short-lived reviewed handoff. The attention queue
+can compare version numbers for linked work, not read the private thread or
+silently update the objective. Redirecting the objective removes the link.
+
+Without a new file or direct reply, the configured reasoning model resolves
+references before lexical matching. It gets the current message and up to eight
+candidate subjects with bounded requests, delivered reply excerpts, file types
+and matching words, not file extracts. A list in a reply identifies what to
+filter or exclude, not proof of authenticity or availability. A direct reply
+can supply the missing object of the last clarification without restarting the
+earlier request. No previous turn is permission to act.
+
+The selector has no tools. After a ten-second timeout it can retry once
+with shorter candidates and the same numbering for up to five seconds. It can continue a subject,
+compare two, start a new one, request file inspection or flag ambiguity. Invalid
+choices cannot open an arbitrary file. For an unambiguous local detail check,
+Aether binds the read to the selected original, runs the normal policy and audit
+checks, and supplies the result once. An unavailable, mismatched or unreadable
+reference is not proof that the original was deleted. If the selector is unavailable, local
+matching can still use the live window, not restored WhatsApp pairs.
+
+The ordinary prompt adjusts dialogue to the available message slots and estimated
+token budget, with space for short
+excerpts of older owner messages on the selected subject. Newer corrections
+take precedence. A local file follow-up skips general background search. When
+more evidence is needed, prior owner wording can narrow automatic retrieval;
+explicit searches remain available. Subject links do not enter the shared
+rewrite cache. Topic snapshots follow source deletion automatically.
 
 With `memory.query_pipeline` enabled, keyword and optional semantic retrieval
 share that topic. For each turn Aether considers up to 100 recent in-memory
@@ -421,7 +508,7 @@ have not supplied. A fresh check still uses a connected app when available.
 The ordinary owner chat path groups eligible `chat_messages` by the Monday
 of their local calendar week (`memory.default_timezone`). This is a logical
 view, not an expiry policy. Changing the time zone changes the grouping.
-Incoming Telegram and Discord rows use the platform send time when available;
+Incoming Telegram rows use the platform send time when available;
 older rows and outgoing replies use recording time. There is no weekly job,
 summary, duplicate transcript or model call at the boundary.
 
@@ -431,15 +518,35 @@ space. A long last exchange is excerpted. The current request and explicit
 quote stay separate. Automatic memory retrieval, the optional scoped work
 allocator and the separate WhatsApp path keep their own rules.
 
-WhatsApp keeps up to eight delivered exchanges in the current connection,
-not in the weekly transcript. Each includes the request and reply IDs, bounded
+With unrestricted memory, verified WhatsApp owner turns automatically use
+`chat_messages`. The archive key binds the account, owner, private chat, link
+and memory revision. The live guard still checks the current generation and
+permission. Ordinary delivered text pairs are saved together. Quoted turns,
+file results and imported WhatsApp lookups are excluded. Optional normalized
+question embeddings are sealed in the request, never in the global index.
+Discussion questions and short continuations can retrieve earlier excerpts
+before the answer. When history access is permitted, up to eight recent saved
+pairs can fill gaps in the live window for semantic selection across reconnects.
+Only selected exchanges enter the answering dialogue. Restored exchanges never
+restore command or approval targets. A delivered file turn stores only a
+bounded question or upload marker, subject and clarification state, and scoped
+source references in one encrypted outgoing row with empty searchable text.
+Restoring it never restores quoted text, the generated answer or delivery IDs.
+Explicit conversation search uses the same
+filters as Telegram. The generic recent-message reader excludes
+WhatsApp. Deleting the owner archive covers all links including retired ones.
+
+Independently, WhatsApp keeps up to eight delivered exchanges in the current connection. Each includes the request and reply IDs, bounded
 text, quote attribution and separate labels for available app background and
 successful reads. A direct reply follows the linked exchanges. Otherwise the
-window favors the latest three exchanges and a fourth selected by topic overlap,
-breaking ties by recency. It drops whole older exchanges to fit the prompt.
-Reconnecting, permission changes and history invalidation clear the window.
+window favors the latest three exchanges and the start of the selected topic,
+falling back to topic overlap and recency. It drops whole older exchanges to fit the prompt.
+Reconnecting, permission changes and owner history invalidation clear the live
+window. Edits and revocations in other chats invalidate in-flight reads without
+erasing that window.
 
-When a WhatsApp turn has a quote or prior conversation, the first offer lets
+When a WhatsApp turn has a quote or prior conversation but no active file
+inspection tool or identified need for an outside lookup, the first offer lets
 the model answer, clarify or request the full tools. The last option starts a
 normal proposal round with the same history, preferences and time. A routing
 proposal cannot run an action. Both calls count toward usage and share the
@@ -484,11 +591,18 @@ setting it `false` falls back to the previous vector-only recall.
    a restart rebuilds it from the sealed rows. The resident set is bounded by
    `memory.hot_chunks`; older chunks remain reachable through the vector path, which
    scans the sealed rows.
-3. **Fuse and select** (`retrieve.py`). Runs the lists in parallel and fuses them with
-   reciprocal rank fusion (k 60) plus the recency, entity, urgency, and salience weights
-   from `memory.*`. It selects with MMR (lambda 0.7), keeps at most three chunks per
-   event, expands neighbour chunks, and gates on a minimum normalized score plus an
-   entity, query-term, or vector match. Nothing clearing the gate returns an explicit
+3. **Fuse and select** (`retrieve.py`). Combine lists by reciprocal rank (k 60).
+   Check the requested source, period, filename, page, media type and subject
+   before applying bounded recency, entity, urgency and salience bonuses.
+   A paraphrase without shared subject words must clear a separate similarity
+   threshold. With `memory.query_rerank` on, a scoring model can reject all
+   results or reorder close or uncertain matches. Only surviving matches can
+   bring in related app records, one hop at most. A topic-specific recap must
+   trace entirely to direct matches. Ranking has at most six seconds,
+   less when scoped recall needs time to finish. Timeouts, invalid rankings
+   and missing models leave the original order intact. The new
+   order supplies relevance scores for MMR (lambda 0.7), followed by a per-event
+   cap and neighbour expansion. Nothing clearing the gate returns an explicit
    "no relevant memory" block the model must say out loud.
 4. **Verify** (`verify.py`). Checks the finished reply: cited ids must exist in the pack,
    quoted text must appear in the cited chunk, and dates and numbers are checked. One
@@ -671,8 +785,7 @@ summaries. Forgetting just a summary suppresses regeneration for that period.
 Recent thread summaries and their source labels appear in **Memory & Context**.
 Use the original records for exact values, not a summary.
 
-**Learning from saved work is not enabled in this build.** The restricted
-implementation keeps up to eight distinct confirmed results per objective,
+**Learning from saved work** requires the learning choice or higher. It keeps up to eight distinct confirmed results per objective,
 linked to their original work revisions. Two within 30 days can suggest a
 checklist in **Tasks**. Drafts are calculated on demand, not stored separately.
 Dismissal mutes the suggestion for that objective. Redirecting it clears the
@@ -691,14 +804,39 @@ approval records or execution history.
 ### Media
 
 `src/aether/media/` keeps shared and generated media encrypted in Postgres under a quota
-with least-recently-used eviction. It also runs image generation, fixed-operation video
+with least-recently-used eviction. Quota checks serialize writers and exclude
+WhatsApp owner uploads and referenced imported WhatsApp attachments. Owner
+uploads commit the event and original together. A full store can leave a
+text-only event, repairable by quoting the same file after space is available.
+Forgetting the upload removes its linked file reminders and releases unshared,
+unprotected bytes. The media service also runs image generation, fixed-operation video
 editing, frame extraction, and Groq transcription.
+
+A quoted or selected upload takes precedence over automatic work and app recall.
+The reasoning model sees the type, source reference, caption and a bounded
+excerpt. Video intake asks for a short overview rather than a transcript.
+For a read-only question requiring a closer look or spoken evidence, the
+selector can request inspection regardless of wording or language. With one
+selected original and an available viewer, the loop runs the ordinary authorized
+read before answering, under the same timeout and audit checks. The answer
+model gets the result as untrusted evidence. Other file requests can still
+use the authorized inspection tool. For these detail-only follow-ups, the tool gate
+limits inspection to the selected file IDs and excludes unrelated searches,
+even if inspection fails. Sharing a video does not establish ownership
+or why it was recorded. Speech questions can use a separate audio track extracted
+in the configured sandbox under the media job budget. No track or no clear
+words is not a quote. If the independent check cannot run, the video model may
+still inspect the original. Sampled frames provide no speech evidence. A
+successful inspection supplies evidence to the answer checker for that turn;
+it does not turn a model observation into an owner-confirmed fact.
 
 ### Background work
 
 `src/aether/proactive/` detects opportunities, claims them, budgets tokens and sandbox
 time, runs skills, stores results, and records verdicts. `src/aether/skills/` holds the
-three shipped skills: **follow-ups**, **research**, and **media**.
+discovery skills for follow-ups, research, media and preparation. The separate
+draft review skill checks only approved versions. The worker is on by default;
+pauses, quiet hours, budgets, source permissions and approvals still apply.
 
 Private follow-ups use the existing enrichment reading, not a search for
 first-person phrases. A promise must be supported by the new words in sent
@@ -746,8 +884,8 @@ batch queue. Routing is code; the model is not consulted.
 
 #### Delegated draft checks
 
-**Disabled in this build.** In offline trials, open an active objective in
-Tasks and choose **Plan draft checks**. Pick one selected text draft and
+With delegation enabled and `draft_review` in the worker's skills, open an
+active objective in Tasks and choose **Plan draft checks**. Pick one selected text draft and
 version, set a time limit of 1–72 hours, and choose one to three requirements:
 include an exact phrase, exclude an exact phrase, or stay within a word count.
 Phrases are case-sensitive, trimmed at the edges, and counted without overlap.
@@ -780,7 +918,7 @@ Passing checks never completes the objective or authorizes a download.
 
 #### Private work review
 
-**Disabled in this build.** Offline trials require the delegation ceiling,
+Private review requires the delegation choice,
 active memory permissions and the background worker. **Start private review**
 in Tasks shows a queue without sending anything. Refresh to see current
 changes. It covers the 32 most recently updated active or waiting objectives
@@ -913,9 +1051,8 @@ Separate database tests exercise the worker, restart, scope and approved edits.
 Ask “Give me my morning brief” for a synthesis of open obligations, replies
 owed to you, and relevant calendar and mail when available. “Use only saved
 tasks and promises” withholds external tools for that turn. Asking to write a draft here keeps changes to
-other apps off the table while allowing requested reads. **Tasks → Saved priorities**
-is an on-demand read of saved work, not an assertion that the inbox is clear.
-Use **Mark done** to close the local item without changing its source. Review
+other apps off the table while allowing requested reads. In **Memory & Context**,
+use **Mark done** to close the local item without changing its source. Review
 possible completion evidence in **Memory** before deciding.
 
 On a new direct text request, the configured reasoning model makes one extra
@@ -997,7 +1134,7 @@ records each version in `schema_migrations`.
 | Table group | Tables |
 | --- | --- |
 | Memory | `events`, `identities`, `identity_handles`, `entity_notes`, `memory_chunks`, `chat_messages` |
-| Structured memory | `commitments`, `alerts`, `alert_notifications`, `commitment_reminders`, `facts`, `summaries`, `focus`, `work_items`, `conclusions`, `deliveries` |
+| Structured memory | `discussion_topics`, `commitments`, `alerts`, `alert_notifications`, `commitment_reminders`, `facts`, `summaries`, `focus`, `work_items`, `conclusions`, `deliveries` |
 | Trust | `audit_log`, `pending_approvals`, `decision_traces` |
 | Automation | `scheduled_actions`, `routines_legacy`, `proactive_tasks`, `daily_counters` |
 | Configuration | `config_overrides`, `app_secrets` |

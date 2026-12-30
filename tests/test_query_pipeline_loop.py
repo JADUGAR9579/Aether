@@ -193,6 +193,7 @@ async def test_the_old_vector_recall_still_runs_when_the_flag_is_off() -> None:
     provider = FakeProvider([Turn(text="answered")])
     vectors = FakeVectorMemory(
         hits=[
+            MemoryHit(3, 3, "gmail", "mail", "", "", "Neha sent an invoice", 0.99, NOW),
             MemoryHit(
                 event_id=2,
                 chunk_id=2,
@@ -200,10 +201,10 @@ async def test_the_old_vector_recall_still_runs_when_the_flag_is_off() -> None:
                 kind="mail",
                 filename="",
                 location="",
-                text="old vector memory",
+                text="Rahul confirmed the invoice: old vector memory",
                 score=0.9,
                 occurred_at=NOW,
-            )
+            ),
         ]
     )
     kit = LoopKit(
@@ -217,6 +218,7 @@ async def test_the_old_vector_recall_still_runs_when_the_flag_is_off() -> None:
     await kit.loop._tick()
 
     assert "old vector memory" in _working_context(provider)
+    assert "Neha" not in _working_context(provider)
 
 
 async def test_memory_search_answers_without_an_embedder_when_the_pipeline_is_on() -> None:

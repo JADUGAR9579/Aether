@@ -59,8 +59,8 @@ def test_apps_page_hides_settings_and_the_legacy_hub(page, live_server, token) -
     assert page.locator('[data-testid="integration-s-composio"]').count() == 0
 
     assert page.locator('[data-testid="integration-c-telegram"]').count() == 1
-    assert page.locator('[data-testid="integration-c-discord"]').count() == 0
-    assert page.locator('[data-testid="available-discord"]').count() == 1
+    assert page.get_by_test_id("whatsapp").count() == 1
+    assert page.locator('[data-testid^="available-"]').count() == 0
     text = page.locator("body").inner_text().upper()
     assert "CHAT CHANNELS" in text
     assert (
@@ -68,7 +68,7 @@ def test_apps_page_hides_settings_and_the_legacy_hub(page, live_server, token) -
         == 1
     )
     assert "APPS AETHER ACTS THROUGH" in text
-    assert "AVAILABLE CHAT SURFACES" in text
+    assert "AVAILABLE CHAT SURFACES" not in text
 
 
 def test_proactive_task_decision_reaches_the_fake_backend(page, live_server, token) -> None:
@@ -161,18 +161,18 @@ def test_owner_ids_round_trip_in_settings(page, live_server, token):
     _set_token(page, token)
     page.goto(f"{live_server}/#/settings")
     page.get_by_test_id("settings-field-agent.tick_seconds").wait_for()
-    for app, value in [("telegram", "123456789"), ("discord", "987654321012345679")]:
-        path = f"messaging.{app}.owner_id"
-        field = page.get_by_test_id(f"settings-field-{path}")
-        assert field.count() == 1
-        assert field.get_attribute("placeholder") == f"Enter {app.title()} owner ID"
-        assert field.evaluate("el => getComputedStyle(el).borderTopColor") != "rgba(0, 0, 0, 0)"
-        field.fill(value)
-        with page.expect_response(f"**/api/settings/fields/{path}") as result:
-            page.get_by_test_id(f"settings-save-{path}").click()
-        assert result.value.ok
-        page.reload()
-        assert field.input_value() == value
+    path = "messaging.telegram.owner_id"
+    value = "123456789"
+    field = page.get_by_test_id(f"settings-field-{path}")
+    assert field.count() == 1
+    assert field.get_attribute("placeholder") == "Enter Telegram owner ID"
+    assert field.evaluate("el => getComputedStyle(el).borderTopColor") != "rgba(0, 0, 0, 0)"
+    field.fill(value)
+    with page.expect_response(f"**/api/settings/fields/{path}") as result:
+        page.get_by_test_id(f"settings-save-{path}").click()
+    assert result.value.ok
+    page.reload()
+    assert field.input_value() == value
 
 
 def test_cancel_each_kind(page, live_server, token):
@@ -197,11 +197,10 @@ def test_link_whatsapp(page, live_server, token, personal):
         card.get_by_role("switch", name="Connect WhatsApp").click()
     else:
         card.get_by_text("Connect", exact=True).click()
-    copy = page.get_by_text("We recommend a separate number for Aether.", exact=True)
-    assert copy.count() == 1
-    card.get_by_text("Personal account" if personal else "Separate number", exact=True).click()
-    assert copy.count() == 0
+    card.get_by_text("Personal account:", exact=False).wait_for()
     if not personal:
+        card.get_by_text("Change account type").click()
+        card.get_by_text("Separate number", exact=True).click()
         card.locator("input").fill("+12025550101")
     card.get_by_text("Show QR code").click()
     card.locator("svg[role=img]").wait_for()
@@ -264,6 +263,12 @@ def test_link_whatsapp(page, live_server, token, personal):
     if personal:
         card.get_by_text("Connect", exact=True).click()
         card.get_by_text("Manage saved history").click()
+        owner = card.get_by_text("All accounts · Conversations with Aether · 4 messages")
+        owner.locator("..").get_by_text("Delete history", exact=True).click()
+        card.get_by_text("Erase saved conversations with Aether", exact=False).wait_for()
+        card.get_by_text("Delete permanently", exact=True).click()
+        owner.wait_for(state="detached")
+        card.get_by_text("Friends · 123abc", exact=False).wait_for()
         card.get_by_text("Delete history", exact=True).click()
         card.get_by_text("Delete permanently", exact=True).click()
         card.get_by_text("No saved WhatsApp history.").wait_for()

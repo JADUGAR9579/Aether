@@ -614,7 +614,11 @@ class LexicalIndex:
         hits = []
         for chunk_id, score in scores.items():
             doc = self._docs[chunk_id]
-            if source and doc.source != source:
+            if (
+                source
+                and doc.source != source
+                and not (source == "mail" and (doc.kind == "mail" or doc.source == "gmail"))
+            ):
                 continue
             if kind and doc.kind != kind:
                 continue

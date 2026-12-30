@@ -221,6 +221,27 @@ class SealedStore:
         return self._cipher.decrypt_json(blob, aad=f"{table}:{column}:{row_id}")
 
 
+_DISCUSSION_PAIRS = """SELECT d.id,d.payload_enc, q.id AS request_id, q.payload_enc AS request_enc
+ FROM chat_messages d LEFT JOIN LATERAL (
+   SELECT id,payload_enc FROM chat_messages
+   WHERE scope_token=d.scope_token AND exchange_token=d.exchange_token
+   AND direction='in' AND id<d.id ORDER BY id DESC LIMIT 1
+ ) q ON true WHERE d.scope_token=$1 AND d.direction='out' AND d.exchange_token IS NOT NULL """
+
+
+async def discussion_rows(
+    pool: asyncpg.Pool, token: bytes, *, after: int = 0, selected: list[int] | None = None
+) -> list[asyncpg.Record]:
+    """Scoped encrypted pairs; WhatsApp file reminders have no incoming row."""
+    if selected is not None:
+        return await pool.fetch(
+            _DISCUSSION_PAIRS + " AND d.id=ANY($2::bigint[]) ORDER BY d.id", token, selected
+        )
+    return await pool.fetch(
+        _DISCUSSION_PAIRS + " AND d.id>$2 ORDER BY d.id DESC LIMIT 2048", token, after
+    )
+
+
 # ---------------------------------------------------------------------------
 # the chunk rows the in-memory retrieval indexes are built from
 # ---------------------------------------------------------------------------
@@ -615,8 +636,29 @@ async def reserve_message(conn, cipher, tag):
     )
 
 
+async def lock_media(conn):
+    # Serialize capacity checks and releases across all writers.
+    await conn.execute("SELECT pg_advisory_xact_lock(834671002)")
+
+
 async def lock_messages(conn):
     await conn.execute("SELECT pg_advisory_xact_lock(834671001)")
+
+
+async def whatsapp_owner_history_count(pool, cipher):
+    return await pool.fetchval(
+        "SELECT count(*) FROM chat_messages WHERE surface_token=$1",
+        cipher.blind_token("source", "whatsapp"),
+    )
+
+
+async def delete_whatsapp_owner_history(conn, cipher):
+    # Include retired scopes and old links, but never erase imported chats.
+    return await conn.fetchval(
+        "WITH removed AS (DELETE FROM chat_messages WHERE surface_token=$1 RETURNING 1)"
+        " SELECT count(*) FROM removed",
+        cipher.blind_token("source", "whatsapp"),
+    )
 
 
 async def history_deleted(conn, tags):
@@ -692,6 +734,19 @@ class MemoryAccess:
         self.pool = pool
         self.cipher = cipher
         self.evidence = EvidenceStore(self)
+
+    async def initialize_install(self, applied: list[str], ceiling: Continuity) -> None:
+        """Seed only a new database, never a legacy or restored revision-zero row."""
+        if not {"001_init", "039_memory_access"}.issubset(applied) or ceiling == "off":
+            return
+        initial = LEGACY.model_copy(update={"continuity": ceiling})
+        blob = self.cipher.encrypt_json(initial.model_dump(), aad="memory_access:controls_enc:1:1")
+        await self.pool.execute(
+            "UPDATE memory_access SET revision=1, controls_enc=$1, key_version=$2 "
+            "WHERE id=1 AND revision=0",
+            blob,
+            self.cipher.key_id,
+        )
 
     async def reconcile_ceiling(self, ceiling: Continuity) -> None:
         """Persist reductions before starting readers. Never restore consent on upgrade."""
@@ -833,7 +888,7 @@ class EvidenceStore:
             or not passage.eligible(spec.behavior, outcome)
             or origin.kind != OriginKind.OWNER_MESSAGE
             or not scope
-            or scope.surface == "whatsapp"
+            or not scope.work_key
             or not ids
             or not revision()
             or quota <= 0
@@ -948,7 +1003,7 @@ class EvidenceStore:
         from ..tools.model import digest
 
         scope = current_scope()
-        if not scope or scope.surface == "whatsapp" or not revision() or not definitions:
+        if not scope or not scope.work_key or not revision() or not definitions:
             return []
         await require_access()
         rev, prefs = await self.access.read()
@@ -1347,4 +1402,93 @@ async def event_announced(conn, event_id):
         """SELECT EXISTS(SELECT 1 FROM alert_notifications WHERE event_id=$1)
         OR EXISTS(SELECT 1 FROM commitments c JOIN commitment_reminders r ON r.commitment_id=c.id WHERE c.source_event_id=$1)""",
         event_id,
+    )
+
+
+async def bind_episode(conn, scope, topic, delivery):
+    """Bind both halves. An orphan is not an episode; file-focus is checked by the caller."""
+    row = await conn.fetchrow(_DISCUSSION_PAIRS + " AND d.id=$2", scope, delivery)
+    if not row:
+        return None
+    ids = [delivery]
+    if row["request_id"]:
+        ids.append(row["request_id"])
+    bound = await conn.fetch(
+        """UPDATE chat_messages SET topic_token=$1
+        WHERE id=ANY($2::bigint[]) AND scope_token=$3 AND topic_token IS NULL RETURNING id""",
+        topic,
+        ids,
+        scope,
+    )
+    if len(bound) != len(ids):
+        raise ValueError("An exchange already belongs to another topic.")
+    return row
+
+
+async def topic_state(conn, scope, topic):
+    return await conn.fetchrow(
+        "SELECT last_id,state_enc FROM discussion_topics WHERE scope_token=$1 AND topic_token=$2 FOR UPDATE",
+        scope,
+        topic,
+    )
+
+
+async def save_topic(conn, scope, topic, last_id, blob, version):
+    await conn.execute(
+        """INSERT INTO discussion_topics (scope_token,topic_token,last_id,state_enc,key_version)
+        VALUES ($1,$2,$3,$4,$5) ON CONFLICT(scope_token,topic_token) DO UPDATE
+        SET last_id=excluded.last_id,state_enc=excluded.state_enc,key_version=excluded.key_version
+        WHERE discussion_topics.last_id <= excluded.last_id""",
+        scope,
+        topic,
+        last_id,
+        blob,
+        version,
+    )
+
+
+async def topic_page(pool, scope, before, limit=128):
+    return await pool.fetch(
+        """SELECT topic_token,last_id,state_enc FROM discussion_topics
+        WHERE scope_token=$1 AND last_id<$2 ORDER BY last_id DESC LIMIT $3""",
+        scope,
+        before,
+        limit,
+    )
+
+
+async def refresh_topic(conn, scope, topic, last_id, blob, version):
+    # A concurrent deletion or a newer episode must win over background work.
+    await conn.execute(
+        """UPDATE discussion_topics SET state_enc=$4,key_version=$5
+        WHERE scope_token=$1 AND topic_token=$2 AND last_id=$3""",
+        scope,
+        topic,
+        last_id,
+        blob,
+        version,
+    )
+
+
+async def unindexed_pairs(pool, scope, after):
+    return await pool.fetch(
+        _DISCUSSION_PAIRS
+        + """ AND d.id>$2 AND d.topic_token IS NULL
+        ORDER BY d.id LIMIT 32""",
+        scope,
+        after,
+    )
+
+
+async def bound_pairs(conn, scope, token):
+    return await conn.fetch(
+        _DISCUSSION_PAIRS + """ AND d.topic_token=$2 ORDER BY d.id""", scope, token
+    )
+
+
+async def topic_version(conn, scope, token):
+    return await conn.fetchval(
+        "SELECT last_id FROM discussion_topics WHERE scope_token=$1 AND topic_token=$2",
+        scope,
+        token,
     )

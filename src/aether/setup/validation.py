@@ -310,30 +310,3 @@ def telegram_token_error(token: str) -> str | None:
     if response.status_code in (401, 404):
         return "Telegram rejected the bot token — copy it again from BotFather."
     return "Telegram did not accept the token — check it and try again."
-
-
-def discord_token_error(token: str) -> str | None:
-    """Discord accepts the bot token (users/@me)."""
-    value = (token or "").strip()
-    if is_missing(value):
-        return "a Discord bot token is required when Discord is on."
-    if not _NETWORK:
-        return None
-    problem = _missing_module("httpx")
-    if problem:
-        return problem
-    import httpx
-
-    try:
-        response = httpx.get(
-            "https://discord.com/api/v10/users/@me",
-            headers={"Authorization": f"Bot {value}"},
-            timeout=_TIMEOUT,
-        )
-    except Exception:
-        return "Discord did not answer — check your network and the token."
-    if response.status_code == 200:
-        return None
-    if response.status_code in (401, 403):
-        return "Discord rejected the bot token — reset it and copy it again."
-    return "Discord did not accept the token — check it and try again."

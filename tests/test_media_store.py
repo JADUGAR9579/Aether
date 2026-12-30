@@ -252,3 +252,14 @@ async def test_a_put_larger_than_the_whole_quota_is_refused_whole(db) -> None:
     with pytest.raises(MediaStoreFull):  # nothing evictable — the blob is the overflow
         await store.put(b"\x89PNG" + b"a" * 1_500_000, filename="huge.png")
     assert await store.total_bytes() == 0  # a refused put stores nothing at all
+
+
+@pytest.mark.integration
+async def test_original_read_failure_does_not_imply_deletion(db):
+    store = _store(db)
+    ref = await store.put(PNG, filename="photo.png", origin="telegram")
+    assert await store.read_original(ref.media_id, max_bytes=1) == (None, "unavailable")
+    await db.execute("UPDATE media_blobs SET bytes_enc=$1 WHERE id=$2", b"broken", ref.media_id)
+    assert await store.read_original(ref.media_id) == (None, "unreadable")
+    assert await store.stored(ref.media_id)
+    assert await store.read_original(ref.media_id + 1) == (None, "missing")

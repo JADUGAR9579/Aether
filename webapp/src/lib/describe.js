@@ -139,7 +139,7 @@ export function describeOutcome(outcome) {
 const APP_NAMES = {
   gmail: "Email", mail: "Email", email: "Email", outlook: "Email",
   calendar: "Calendar", gcal: "Calendar",
-  slack: "Slack", whatsapp: "WhatsApp", whatsapp_upload: "WhatsApp upload", telegram: "Telegram", discord: "Discord", teams: "Teams",
+  slack: "Slack", whatsapp: "WhatsApp", whatsapp_upload: "WhatsApp upload", telegram: "Telegram", teams: "Teams",
   github: "GitHub", drive: "Drive", docs: "Docs", linkedin: "LinkedIn",
   filesystem: "Files", fs: "Files",
   phone: "Phone (SMS)", sms: "Phone (SMS)", call: "Phone call",
@@ -160,7 +160,7 @@ const NOUNS = { email: "email", emails: "email", mail: "email", message: "messag
   channel: "channels", channels: "channels", contact: "contacts", contacts: "contacts" };
 
 const DEFAULT_NOUN = { Email: "email", Calendar: "events", Slack: "messages", Telegram: "messages",
-  Discord: "messages", Teams: "messages", GitHub: "issues", Files: "files",
+  Teams: "messages", GitHub: "issues", Files: "files",
   Drive: "files", Docs: "documents" };
 
 const NATIVE_TOOLS = {
@@ -220,7 +220,7 @@ const NATIVE_TOOLS = {
   "schedule__create": "Scheduling an action for later",
   "screen__capture": "Requesting a screenshot",
   "media__find": "Finding a stored file",
-  "media__view": "Looking at a stored image",
+  "media__view": "Inspecting a stored file",
   "media__share": "Sharing a stored file",
   "media__generate": "Making an image",
   "media__edit": "Editing a stored video",
@@ -891,14 +891,4 @@ export function describeNotice(item) {
   if (item.notified) return "Notice delivered.";
   if (item.queue_only) return "Listed here only. Separate alerts and reminders keep their own settings.";
   return "Not yet announced.";
-}
-
-
-export function describePriority(item) {
-  const label = plainText(item.plain) || "Saved commitment";
-  if (!item.due) return label;
-  const due = new Date(item.due);
-  if (Number.isNaN(due.getTime())) return label;
-  const stamp = due.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  return `${label} · ${item.overdue ? "Overdue since" : "Due"} ${stamp}`;
 }

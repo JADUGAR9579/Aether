@@ -23,11 +23,15 @@ _CHAT = re.compile(
 # Remove question scaffolding, not the words of a quoted phrase.
 _FILLER = set(
     tokenize(
-        "chat conversation history messages discuss discussed talk talked say said tell told "
+        "any chat conversation history messages discuss discussion discussed talk talked say said tell told "
         "ask asked mention mentioned decide decided agree agreed previously earlier first "
         "earliest last latest original originally most recent reply replied suggested suggest about"
     )
 )
+
+
+def conversation_terms(text: str) -> frozenset[str]:
+    return frozenset(tokenize(text)) - _FILLER
 
 
 def week_start(day: date) -> date:
@@ -109,7 +113,7 @@ class TranscriptQuery:
             re.I,
         ):
             speaker = "out" if match[1].lower() == "you" else "in"
-        terms = frozenset(tokenize(topic)) - _FILLER
+        terms = conversation_terms(topic)
         if topic and not terms and not phrase and not tokenize(topic):
             # Keep a short identifier such as C++ even inside a date range.
             phrase = fold_text(topic)
@@ -176,6 +180,26 @@ class TranscriptQuery:
 
 def conversation_intent(query: str) -> bool:
     return bool(_CHAT.search(query))
+
+
+def dialogue_lookup(text: str, previous: str, tz: ZoneInfo) -> TranscriptQuery | None:
+    """Only retrieve automatically for a chat question or a short continuation."""
+    if re.search(r"\b(?:group|emails?)\b", text, re.I):
+        return None
+    if not conversation_intent(text):
+        if not re.search(
+            r"\b(?:mine|what about me|and me|that one|same one|what was it)\b", text, re.I
+        ):
+            return None
+        if len(text.split()) > 8:
+            return None
+        # On reconnect the last exchange can restore the subject.
+        if not previous:
+            return TranscriptQuery.parse({"limit": 1}, tz)
+        text = previous
+    if re.search(r"\b(?:group|emails?)\b", text, re.I) or len(_PERIOD.findall(text)) > 1:
+        return None
+    return TranscriptQuery.parse({"query": text, "limit": 3}, tz)
 
 
 _TIME_ONLY = re.compile(

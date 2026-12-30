@@ -65,8 +65,9 @@ function Editor({ edit, choices, busy, save, close }) {
       {action === "request_revision" && <label>What needs to change? This saves a request, not a background job.<textarea className={input} name="note" required maxLength={600} /></label>}
       {WARNINGS[action] && <p>{WARNINGS[action]}</p>}
       {(action === "start" || action === "rename") && <label>Title<input name="title" className={input} maxLength={120} required /></label>}
+      {edit.topic && <p>Review your words from {plainText(edit.topic.plain)}. Saving makes a separate copy of the edited objective. It stays until you forget this work. If work review is active, the queue can flag later activity without reading your chat.</p>}
       {goal && <>
-        <label>Objective<textarea name="objective" className={input} maxLength={1200} required /></label>
+        <label>Objective<textarea aria-label="Objective" name="objective" defaultValue={plainText(edit.topic?.text || "")} className={input} maxLength={1200} required /></label>
         <label>Constraints<input name="constraints" className={input} maxLength={600} /></label>
         <label>Success criteria<input name="success" className={input} maxLength={600} /></label>
       </>}
@@ -100,13 +101,26 @@ export default function OngoingWork({ onChange }) {
     return () => { alive = false; };
   }, [path]);
 
-  async function begin(action, item, output, version, text) {
+  const [topics, setTopics] = useState(null);
+  async function reviewTopics() {
+    setBusy(true);
+    setNote("");
+    try {
+      const result = await api("/api/work/topics");
+      if (result.access_revision !== page.access_revision) throw new Error();
+      setTopics(result.choices);
+    } catch { setNote("Could not verify your discussions. Refresh work and try again."); }
+    finally { setBusy(false); }
+  }
+
+  async function begin(action, item, output, version, text, topic) {
+    setTopics(null);
     setNote("");
     if (!item && !globalThis.crypto?.randomUUID) {
       setNote("Open the panel over a secure connection to start work.");
       return;
     }
-    setEdit({ action, item, output, version, text, id: item?.id || crypto.randomUUID() });
+    setEdit({ action, item, output, version, text, topic, id: item?.id || crypto.randomUUID() });
     const sources = item?.output_sources && (action === "add_output" || (action === "revise_output" && output.kind !== "draft"));
     if (action === "link" || sources) {
       setChoices([]);
@@ -120,6 +134,7 @@ export default function OngoingWork({ onChange }) {
   async function save(event) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
+    if (edit.topic) values.topic_review = edit.topic.review;
     if (edit.action === "delegate") {
       values.hours = Number(values.hours);
       values.word_limit = Number(values.word_limit);
@@ -168,6 +183,7 @@ export default function OngoingWork({ onChange }) {
   }
 
   async function refresh() {
+    setTopics(null);
     clearPreviews(n => n + 1);
     setBusy(true);
     onChange?.();
@@ -185,9 +201,18 @@ export default function OngoingWork({ onChange }) {
       {edit && <Editor edit={edit} choices={choices} busy={busy} save={save} close={() => setEdit(null)} />}
       {!edit && <div className="flex flex-wrap gap-2">
         {page?.enabled && <Button disabled={busy} onClick={() => begin("start")}>Start work</Button>}
+        {page?.can_review_topics && <Button disabled={busy} onClick={() => topics ? setTopics(null) : reviewTopics()}>{topics ? "Close discussions" : "Start from a discussion"}</Button>}
         <Button disabled={busy} onClick={refresh}>Refresh work</Button>
         {cursor && <Button disabled={busy} onClick={() => setCursor("")}>First page</Button>}
         {page?.cursor && <Button disabled={busy} onClick={() => setCursor(page.cursor)}>Next page</Button>}
+      </div>}
+      {topics && !edit && <div className="grid gap-3">
+        {topics.length === 0 && <p>No eligible discussions from connected private chats yet.</p>}
+        {topics.map(topic => <div className="rounded border border-line p-3" key={topic.review}>
+          <strong>{plainText(topic.plain)}</strong>
+          <p className="my-2 whitespace-pre-wrap break-words">{plainText(topic.text)}</p>
+          <Button disabled={busy} onClick={() => begin("start", null, null, null, null, topic)}>Review as work</Button>
+        </div>)}
       </div>}
       {page?.items.map(item => <details key={item.id} open={item.status !== "archived"} className="border-t border-line pt-3">
         <summary className="cursor-pointer font-medium">{plainText(item.title)} · {describeWork(item.status)}{item.selected && " · Selected"}</summary>

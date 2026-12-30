@@ -8,10 +8,11 @@ from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from ..scope import AccessChanged, require_access, scope_key
+from ..scope import AccessChanged, bound_scope, require_access, work_key
 from ..tools.model import digest
 from ..tools.result import ToolOutcome
 from .access import revision
+from .conversation import Conversation
 from .focus import FocusState
 from .lexical import tokenize
 from .pipeline import PipelineResult
@@ -112,6 +113,9 @@ class ScopedRead:
         self.reply_reference = ""
         self.dialogue = ""
         self.topic_history = []
+        self.conversation = Conversation()
+        self.local_only = False
+        self.file_context = False
         self.owner_reports = {}
         self.ids = set()
         self.gaps = set()
@@ -137,6 +141,7 @@ class ScopedRead:
             and not self.workspace
             and not self.dialogue
             and not self.gaps
+            and not self.file_context
             and not self.message.attachments
             and not self.message.reply_to_id
             and not self.work_revision
@@ -147,12 +152,14 @@ class ScopedRead:
 
     async def record_reply(self, conn, ref):
         """Called only with a transport receipt, in the delivery transaction."""
-        home = scope_key()
+        home = work_key()
         rev, prefs = await self.work.access.read(conn)
         if (
             not ref
+            or self.file_context
+            or self.conversation.ambiguous
             or not home
-            or home != self.message.scope.key
+            or home != self.message.scope.work_key
             or not rev
             or rev != revision()
             or not prefs.allows("local")
@@ -197,7 +204,7 @@ class ScopedRead:
     async def valid(self):
         try:
             return (
-                scope_key() == self.message.scope.key
+                bound_scope() == self.message.scope
                 and all(self.permitted(k) == v for k, v in self.dependencies.items())
                 and await self.work.access.evidence.valid(
                     self.ids,
@@ -277,6 +284,8 @@ class ScopedRead:
         active = state.target("")
         explicit = active if state.explicit else ""
         if quote and not anchor:
+            if self.message.whatsapp and (self.message.reply_to_text or self.conversation.turns):
+                return None, set(), ""
             self.gaps.add("missing")
             return None, set(), ""
         exchange = anchor["exchange"] if anchor else ""
@@ -290,7 +299,7 @@ class ScopedRead:
         definition = self.permitted("work")
         if not keys or not definition:
             return None, set(), exchange
-        home = scope_key()
+        home = work_key()
         rows = await work_rows(
             self.work.access.pool,
             self.work.owners,
@@ -425,7 +434,7 @@ class ScopedRead:
         rows = await self.work.access.evidence.candidates(definitions, [*anchors, exchange])
         ranked = []
         versions = {}
-        words = set(tokenize(text))
+        topic = Topic.for_turn(text)
         for row_id, body, linked, observed, content in rows:
             direct = bool(exchange and exchange in linked)
             related = bool(linked.intersection(associated))
@@ -438,7 +447,7 @@ class ScopedRead:
                     self.gaps.add("stale")
                 continue
             versions.setdefault(body["locator"], set()).add(body["version"])
-            score = len(words.intersection(tokenize(body["locator"] + " " + content)))
+            score = topic.relevance(body["locator"] + " " + content)
             if not (direct or related or score):
                 continue
             ranked.append(((direct, related, score, observed), row_id, body, content))
@@ -486,6 +495,7 @@ class ScopedRead:
             return room
         rows = await self.transcript.recent(limit=64, scoped=True)
         words = set(tokenize(text))
+        topic = Topic.for_turn(text)
         ranked = []
         quoted = bool(self.message.reply_to_id)
         anchors = {a["exchange"]: a for a in self.focus.anchors}
@@ -499,6 +509,13 @@ class ScopedRead:
             and row.get("exchange")
             and row["exchange"] != self.message.message_id
         ]
+        if (
+            not search
+            and conversational
+            and (self.local_only or self.conversation.semantic and self.conversation.turns)
+        ):
+            keys = self.conversation.keys
+            prior = [row for row in prior if row["exchange"] in keys]
         self_reference = (
             self.intent == "historical"
             and len(prior) == 1
@@ -517,7 +534,18 @@ class ScopedRead:
             if not self.work_revision and anchors.get(key, {}).get("work") and not quoted:
                 continue
             score = len(words.intersection(tokenize(row["text"])))
-            if direct or score or self_reference:
+            # Earlier *owner messages* are conversational context, not app
+            # evidence. Preserve named returns, short multilingual references
+            # and corrections without treating them as files or web sources.
+            if (
+                direct
+                or self_reference
+                or (
+                    score
+                    and not topic.media
+                    and (not topic.constrained or topic.relevance(row["text"]))
+                )
+            ):
                 ranked.append((direct, score, i))
 
         # The active conversation is not a search. Include the bounded,
@@ -594,7 +622,15 @@ class ScopedRead:
         # Restore wording only from a delivered, standalone reply. A transcript
         # row alone cannot establish provenance, even within the same scope.
         if self.intent != "current" and (
-            quoted or (conversational and _REVISION_RE.search(self.message.text))
+            quoted
+            or (
+                conversational
+                and (
+                    self.conversation.semantic
+                    and self.conversation.turns
+                    or _REVISION_RE.search(self.message.text)
+                )
+            )
         ):
             eligible = {prior[i]["exchange"] for i in chosen}
             for row in rows:
@@ -689,8 +725,12 @@ class ScopedRead:
 
     async def read(self, text, *, search=False, limit=5, **options):
         try:
-            async with self._search_lock, asyncio.timeout(3):
-                result = await self._collect(text, search=search, limit=limit, **options)
+            async with self._search_lock, asyncio.timeout(3) as window:
+                # Optional ranking must finish before the whole read expires.
+                # Reserve time for packing and checking the original results.
+                result = await self._collect(
+                    text, search=search, limit=limit, rerank_deadline=window.when() - 0.5, **options
+                )
         except AccessChanged:
             raise
         except Exception:
@@ -720,6 +760,10 @@ class ScopedRead:
         )
         room -= len(instruction) + 1
         if not search:
+            # A file or an unresolved reference is not an implicit work selection.
+            # Do not pull in an unrelated pinned objective, search, or stale answers.
+            if self.file_context or self.conversation.ambiguous:
+                return PipelineResult(classify(text), Packed(gate="skip"))
             selected, associated, exchange = await self._selection(text)
             self.selected = associated
             self.exchange = exchange
@@ -755,13 +799,18 @@ class ScopedRead:
                         room -= len(line) + 1
         else:
             associated, exchange = self.selected, self.exchange if self.message.reply_to_id else ""
-        if self.transcript:
+        if self.transcript and not self.file_context:
             allowance = min(room, budget // 10)
             if allowance > 0:
                 room -= allowance - await self._history(
                     text, lines, allowance, exchange, search=search
                 )
-        if not self.comparison and (not self.message.reply_to_id or exchange or associated):
+        scoped_only = self.local_only and not search and not associated and not exchange
+        if (
+            not scoped_only
+            and not self.comparison
+            and (not self.message.reply_to_id or exchange or associated)
+        ):
             room = await self._sources(
                 text, lines, room, exchange, associated, max(0, min(64, limit))
             )
@@ -780,10 +829,14 @@ class ScopedRead:
                 room -= len(warning) + 1
         await require_access()
         result = PipelineResult(classify(text, focus=self.focus), Packed(gate="skip"))
-        if self.pipeline and room > 0:
+        if self.pipeline and room > 0 and not scoped_only:
             try:
                 if not search and not self.gaps and not self.ambiguity and not self.comparison:
-                    options["topic"] = Topic.for_turn(text, previous=self.topic_history)
+                    options["topic"] = (
+                        self.conversation.topic(text)
+                        if self.conversation.turns and not associated
+                        else Topic.for_turn(text, previous=self.topic_history)
+                    )
                 result = await self.pipeline.run(
                     text,
                     focus=self.focus,

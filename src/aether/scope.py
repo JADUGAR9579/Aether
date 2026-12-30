@@ -44,13 +44,34 @@ class RecallScope:
 
         return hashlib.sha256(material.encode()).hexdigest()
 
+    def history_key(self, rev):
+        """Only after verification of the enrolled destination and history consent."""
+        if self.surface != "whatsapp":
+            return self.key
+        return (
+            replace(self, generation=f"owner-chat-v1:{rev}", permission=0).key
+            if self.work_key
+            else ""
+        )
+
+    @cached_property
+    def work_key(self) -> str:
+        """An objective belongs to the enrolled owner, not a transport lease."""
+        if self.surface != "whatsapp":
+            return self.key
+        if not self.link or not self.owner or not self.account or self.owner != self.conversation:
+            return ""
+        return replace(self, generation="owner-work-v1", permission=0).key
+
 
 class AccessChanged(Exception):
     """Stop rather than retry an answer under a different binding."""
 
 
+_owner_history = ContextVar("whatsapp_owner_history", default=False)
 _plain_delivery = ContextVar("plain_delivery", default=False)
 _model: ContextVar[bool] = ContextVar("model_context", default=False)
+_binding: ContextVar[RecallScope | None] = ContextVar("chat_binding", default=None)
 _scope: ContextVar[RecallScope | None] = ContextVar("recall_scope", default=None)
 _check: ContextVar[Callable[[], Awaitable[bool]] | None] = ContextVar("scope_check", default=None)
 
@@ -61,6 +82,16 @@ def plain_delivery() -> bool:
 
 def current_scope() -> RecallScope | None:
     return _scope.get()
+
+
+def bound_scope() -> RecallScope | None:
+    """The live request identity, even during an upload-scope read."""
+    return _binding.get()
+
+
+def work_key() -> str:
+    scope = bound_scope()
+    return scope.work_key if scope else ""
 
 
 def scope_key() -> str:
@@ -74,17 +105,22 @@ def use_scope(
     check: Callable[[], Awaitable[bool]] | None = None,
     *,
     plain_delivery: bool = False,
+    whatsapp_history: bool = False,
 ) -> Iterator[None]:
     active = _model.set(True)
+    binding = _binding.set(scope)
     token = _scope.set(scope)
     guard = _check.set(check)
     plain = _plain_delivery.set(plain_delivery)
+    history = _owner_history.set(whatsapp_history)
     try:
         yield
     finally:
+        _owner_history.reset(history)
         _plain_delivery.reset(plain)
         _check.reset(guard)
         _scope.reset(token)
+        _binding.reset(binding)
         _model.reset(active)
 
 
@@ -105,6 +141,29 @@ def upload_scope():
         yield
     finally:
         _scope.reset(token)
+
+
+def whatsapp_history_key() -> str:
+    """Bind saved dialogue to enrollment, not a renewable socket lease.
+
+    The live guard still checks both rotating counters. Never grant this
+    longer-lived key to ordinary scope users, jobs or unverified chat reads.
+    """
+    scope = current_scope()
+    rev = revision()
+    if (
+        not _owner_history.get()
+        or not scope
+        or scope.surface != "whatsapp"
+        or not scope.link
+        or scope.owner != scope.conversation
+        or not scope.owner
+        or not scope.account
+        or rev is None
+        or _check.get() is None
+    ):
+        return ""
+    return scope.history_key(rev)
 
 
 async def require_access() -> None:
@@ -129,6 +188,7 @@ def visible_event(event) -> bool:
 
 
 def owner_source(source, kind=""):
+    # Keep historical Discord rows private even after removal of the connector.
     return (
         bool(source)
         and source not in {"telegram", "discord", "whatsapp", "whatsapp_upload", "delivery"}

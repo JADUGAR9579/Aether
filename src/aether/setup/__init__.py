@@ -18,6 +18,7 @@ The modules, top to bottom:
 - ``stages``     the ordered question flow
 - ``wizard``     the orchestrator (back-navigation, non-interactive mode)
 - ``requirements`` the dependency preflight the launchers run
+- ``whatsapp``   terminal linking for the deployed service
 - ``cli``        argument parsing and the entry point
 
 ``__init__`` imports nothing heavy so ``python -m aether.setup.requirements``

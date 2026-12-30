@@ -31,7 +31,7 @@ Read the [FAQ](start/faq.md) for costs and hosting requirements or
 | [Architecture](concepts/architecture.md) | Boot order, components, data flow, persistence, encryption, failure behavior. |
 | [Policy](concepts/policy.md) | The deterministic classifier, the rule grammar, approvals. |
 | [Sealed storage](concepts/sealed-storage.md) | What is encrypted at rest, the plaintext allowlist, key rotation. |
-| [Channels](channels/index.md) | The web panel, Telegram, Discord, contact filtering, screen capture. |
+| [Channels](channels/index.md) | The web panel, Telegram, WhatsApp, contact filtering, screen capture. |
 | [Models](models/index.md) | Providers, model names, and the reasoning, image, audio, video, salience, and embedding slots. |
 | [Workbench](tools/workbench.md) | Where sandbox jobs run and the provider ladder. |
 | [Batch queue](tools/batch-queue.md) | Running background jobs in your own GitHub Actions queue. |

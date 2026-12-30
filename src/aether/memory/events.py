@@ -32,7 +32,7 @@ import asyncpg
 
 from ..authz.audit import AuditLog
 from ..config import ContactsConfig
-from ..scope import in_model_context, require_access, scope_key, visible_event
+from ..scope import current_scope, in_model_context, require_access, scope_key, visible_event
 from ..whatsapp_identity import contact, phone
 from .access import at_revision, revision
 from .commitments import OPEN, Commitment, Commitments
@@ -51,7 +51,7 @@ from .facts import OWNER_LABELS, Facts
 from .indexes import IndexedEvent, MemoryIndex, decode_event_row, decode_extra
 from .mail import MAIL_KIND, MAIL_SOURCE, parse_addresses, sent_body
 from .storage import guard_write
-from .uploads import UPLOAD_KINDS
+from .uploads import UPLOAD_KINDS, upload_token
 
 if TYPE_CHECKING:
     from .vectors import VectorMemory
@@ -383,6 +383,7 @@ class EventStore:
         dedup_key: str | None = None,
         owner_chat: bool = False,
         whatsapp=None,
+        save_original=None,
     ) -> IngestResult:
         if self.access is not None:
             rev, preferences = await self.access.read()
@@ -488,8 +489,8 @@ class EventStore:
                 return IngestResult(stored=False, reason="forgotten")
             row = await conn.fetchrow(
                 "INSERT INTO events (payload_enc, meta_enc, key_version,"
-                " source_token, dedup_mac)"
-                " VALUES ($1, $2, $3, $4, $5)"
+                " source_token, dedup_mac, upload_token)"
+                " VALUES ($1, $2, $3, $4, $5,$6)"
                 " ON CONFLICT (source_token, dedup_mac)"
                 " WHERE source_token IS NOT NULL AND dedup_mac IS NOT NULL"
                 " DO NOTHING"
@@ -499,9 +500,16 @@ class EventStore:
                 self._cipher.key_id,
                 self._cipher.blind_token("source", source),
                 dedup_tag,
+                upload_token(self._cipher, source, kind, extra),
             )
             if row is None:
+                if save_original is not None:
+                    return await self._retry_upload(conn, source, dedup_tag, save_original)
                 return IngestResult(stored=False, reason="duplicate")
+            # Commit the owner file and its reference together, never pinning a
+            # blob for a tombstone, interrupted analysis or rejected write.
+            if save_original is not None and (original := await save_original(conn)):
+                stored_payload["media_id"] = original.media_id
             event_id = row["id"]
             blob = self._cipher.encrypt_json(stored_payload, aad=f"events:payload_enc:{event_id}")
             sealed_meta_blob = self._cipher.encrypt_json(
@@ -558,6 +566,34 @@ class EventStore:
             with at_revision(rev):
                 self._spawn_enrichment(event_id, kind, stored_payload, when)
         return IngestResult(stored=True, reason="new", event_id=event_id)
+
+    async def _retry_upload(self, conn, source, tag, save_original):
+        """A fresh quote can supply missing bytes after the owner frees space."""
+        row = await conn.fetchrow(
+            "SELECT id, payload_enc, meta_enc, created_at FROM events "
+            "WHERE source_token=$1 AND dedup_mac=$2 FOR UPDATE",
+            self._cipher.blind_token("source", source),
+            tag,
+        )
+        if not row:
+            return IngestResult(False, "missing")
+        event = self._to_event(row)
+        if not visible_event(event) or event.source != source or event.kind not in UPLOAD_KINDS:
+            return IngestResult(False, "unavailable")
+        original = await save_original(conn)
+        old = event.payload.get("media_id")
+        if original and original.media_id != old:
+            if old and await conn.fetchval("SELECT 1 FROM media_blobs WHERE id=$1", old):
+                raise ValueError("The original file does not match this message.")
+            payload = {**event.payload, "media_id": original.media_id}
+            await conn.execute(
+                "UPDATE events SET payload_enc=$2 WHERE id=$1",
+                event.id,
+                self._cipher.encrypt_json(payload, aad=f"events:payload_enc:{event.id}"),
+            )
+            if self._index is not None and (indexed := self._index.get(event.id)):
+                self._index.upsert(replace(indexed, payload=payload))
+        return IngestResult(False, "duplicate", event.id)
 
     # -- write-time enrichment -----------------------------------------------
 
@@ -799,6 +835,47 @@ class EventStore:
             return await self.whatsapp.read(event_id) if self.whatsapp else None
         return event
 
+    async def known_message(self, source, dedup_key):
+        """Skip costly attachment work for overlapping polls and forgotten mail."""
+        return await self._pool.fetchval(
+            "SELECT EXISTS(SELECT FROM events WHERE source_token=$1 AND dedup_mac=ANY($2::bytea[]))"
+            " OR EXISTS(SELECT FROM forgotten_events WHERE dedup_mac=ANY($2::bytea[]))",
+            self._cipher.blind_token("source", source),
+            self._cipher.dedup_tags(b"dedup:" + dedup_key.encode()),
+        )
+
+    async def contact_messages(self, event_id=None):
+        """Read sealed source rows only for the private attachment resolver."""
+        if self.access:
+            rev, prefs = await self.access.read()
+            if prefs.restricted or rev != revision():
+                return
+        sources = [
+            self._cipher.blind_token("source", name) for name in ("telegram", "gmail", "whatsapp")
+        ]
+        rows = await self._pool.fetch(
+            "SELECT id, payload_enc, meta_enc, created_at FROM events WHERE source_token = ANY($1::bytea[]) AND ($2::bigint IS NULL OR id=$2) ORDER BY id DESC LIMIT 1000",
+            sources,
+            event_id,
+        )
+        for row in rows:
+            event = self._to_event(row)
+            if event.source == "whatsapp":
+                if self.whatsapp and self.whatsapp.visible(event.meta):
+                    yield event
+                continue
+            if event.kind == MAIL_KIND and event.source == MAIL_SOURCE:
+                sender = Sender(platform="email", handle=event.meta.get("from_address", ""))
+            elif event.kind == "chat_message" and event.meta.get("scope") == "contact":
+                sender = Sender(
+                    platform=event.source,
+                    handle=event.payload.get(SENDER_KEY, {}).get("handle", ""),
+                )
+            else:
+                continue
+            if sender.handle and listed_contact(self._contacts, event.source, sender):
+                yield event
+
     def visible_sources(self, ids):
         if not ids or not in_model_context():
             return True
@@ -1005,6 +1082,46 @@ class EventStore:
         if self.whatsapp is None and self._index is not None and self._index.max_id:
             return self._index.max_id
         return await self._pool.fetchval("SELECT COALESCE(MAX(id), 0) FROM events")
+
+    async def owner_uploads(self, refs):
+        scope = current_scope()
+        if not scope or scope.surface != "telegram" or not refs:
+            return []
+        tags = [
+            self._cipher.blind_token("upload.message", json.dumps([scope.surface, scope.key, ref]))
+            for ref in refs
+        ]
+        rows = await self._pool.fetch(
+            "SELECT id,payload_enc,meta_enc,created_at FROM events WHERE upload_token=ANY($1::bytea[]) ORDER BY id DESC",
+            tags,
+        )
+        return [
+            event
+            for row in rows
+            if (event := self._to_event(row)).source == scope.surface
+            and event.kind in UPLOAD_KINDS
+            and event.meta.get("scope") == scope.key
+            and event.meta.get("source_message") in refs
+        ]
+
+    async def whatsapp_uploads(self, refs):
+        """Resolve exact message bindings even outside the recent upload index."""
+        if not scope_key() or not refs:
+            return []
+        tags = [
+            tag
+            for ref in refs
+            for tag in self._cipher.dedup_tags(
+                b"dedup:" + json.dumps([scope_key(), f"owner-upload:{ref}"]).encode()
+            )
+        ]
+        rows = await self._pool.fetch(
+            "SELECT id, payload_enc, meta_enc, created_at FROM events "
+            "WHERE source_token=$1 AND dedup_mac=ANY($2::bytea[])",
+            self._cipher.blind_token("source", "whatsapp_upload"),
+            tags,
+        )
+        return [self._to_event(row) for row in rows]
 
     async def recent_uploads(self):
         """Only owner files in the current file scope, newest first."""

@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..llm.types import ToolCall, WireSpec, with_plain_param
+from ..memory.discussions import UPDATE_SCHEMA
 from ..message_catalog import render
 from ..tools.model import FieldError, validate_arguments
 
@@ -86,7 +87,7 @@ def _schema(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return with_plain_param({"type": "object", "properties": properties, "required": required})
 
 
-def send_spec() -> WireSpec:
+def send_spec(*, discussion=False) -> WireSpec:
     return WireSpec(
         name=SEND_TOOL,
         description=(
@@ -103,6 +104,7 @@ def send_spec() -> WireSpec:
                     "type": "string",
                     "description": "The complete message the user reads.",
                 },
+                **({"discussion": UPDATE_SCHEMA} if discussion else {}),
                 "internal_notes": {
                     "type": "string",
                     "description": (
@@ -141,7 +143,7 @@ def ask_spec() -> WireSpec:
     )
 
 
-def outcome_specs(*, solicited: bool) -> list[WireSpec]:
+def outcome_specs(*, solicited: bool, discussion=False) -> list[WireSpec]:
     """The terminal tools this turn offers.
 
     The model always sees the same two tools: one send and one ask, on a
@@ -149,7 +151,7 @@ def outcome_specs(*, solicited: bool) -> list[WireSpec]:
     reply or as a proactive note is decided by the turn type in code. Triage
     and quiet hours apply after the proposal, not to the offer.
     """
-    return [send_spec(), ask_spec()]
+    return [send_spec(discussion=solicited and discussion), ask_spec()]
 
 
 def is_terminal_tool(name: str) -> bool:
@@ -164,6 +166,8 @@ def validate_outcome(call: ToolCall) -> None:
                 if key in args:
                     args["text"] = args.pop(key)
                     break
+        # Optional annotations are validated separately against delivered words.
+        args.pop("discussion", None)
         schema = send_spec()
     else:
         schema = ask_spec()
@@ -240,7 +244,7 @@ def record_outcome(
             "id": call.id,
             "name": call.name,
             "plain": call.plain or plain,
-            "params": dict(call.arguments),
+            "params": {k: v for k, v in call.arguments.items() if k != "discussion"},
             "decision": "allow" if accepted else "error",
             "matched_rule": "builtin:outcome",
             "reason": "" if accepted else "not offered this turn",

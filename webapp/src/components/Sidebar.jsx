@@ -2,7 +2,6 @@ import Icon from "./Icon.jsx";
 
 // The routes in their original order.
 const NAV_ITEMS = [
-  ["home", "Home"],
   ["activity", "Live Activity"],
   ["tasks", "Tasks"],
   ["alerts", "Alerts"],

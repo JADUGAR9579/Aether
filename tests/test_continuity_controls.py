@@ -61,10 +61,13 @@ async def test_owner_opt_in_and_restrictive_restart(db, legacy):
             cipher.key_id,
         )
         await ChatHistory(db, cipher).append("telegram", "in", "unbound-marker")
-    config = AppConfig()
-    assert config.continuity_ceiling == "off"
+    defaults = AppConfig()
+    assert defaults.continuity_ceiling == "delegation"
+    assert defaults.memory.summaries and defaults.proactive.enabled and defaults.memory.query_rerank
+    assert "draft_review" in defaults.proactive.skills
+    config = AppConfig(continuity_ceiling="off")
     with pytest.raises(ValidationError):
-        AppConfig(continuity_ceiling="local")
+        AppConfig(continuity_ceiling="unknown")
     app = _app(config=config, memory_control=world.control)
     store = WorkStore(
         access,
@@ -173,3 +176,26 @@ async def test_owner_opt_in_and_restrictive_restart(db, legacy):
     await disabled.change(key, WorkChange(action="cancel", revision=1, access_revision=rev + 1))
     await disabled.change(key, WorkChange(action="forget", revision=2, access_revision=rev + 1))
     assert not (await WorkStore(MemoryAccess(db, cipher), enabled=True).inspect())["items"]
+
+
+@pytest.mark.parametrize("ceiling", ["off", "local", "learning", "handoff", "delegation"])
+async def test_generated_setup_seeds_only_a_fresh_database(db, ceiling):
+    import yaml
+
+    from aether.setup.artifacts import build_config
+    from aether.setup.plan import SetupPlan
+
+    config = AppConfig.model_validate(yaml.safe_load(build_config(SetupPlan())))
+    assert config.continuity_ceiling == "delegation"
+    assert config.memory.query_rerank and config.llm.embedding_model != "off"
+    access = MemoryAccess(db, Cipher(b"z" * 32, key_id="key"))
+    await access.initialize_install(["039_memory_access"], config.continuity_ceiling)
+    assert await access.read() == (0, LEGACY)
+    fresh = ["001_init", "039_memory_access"]
+    await access.initialize_install(fresh, ceiling)
+    rev, prefs = await access.read()
+    assert prefs.continuity == ceiling and rev == int(ceiling != "off")
+    await access.reconcile_ceiling("off")
+    await access.initialize_install([], config.continuity_ceiling)
+    await access.reconcile_ceiling(config.continuity_ceiling)
+    assert (await access.read())[1] == LEGACY

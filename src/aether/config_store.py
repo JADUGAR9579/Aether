@@ -280,7 +280,7 @@ class _Resolved:
     canonical: str  # the exact path persisted and echoed
 
 
-_OWNER_PATHS = {f"messaging.{app}.owner_id": app for app in ("telegram", "discord")}
+_OWNER_PATHS = {"messaging.telegram.owner_id": "telegram"}
 
 
 class ConfigManager:
@@ -928,10 +928,9 @@ class ConfigManager:
                 continue
             self._surfaces.add_connectors([connector])
             notes.append(f"{connector.name} is starting up")
-        for platform in ("telegram", "discord"):
-            if getattr(self._live.messaging, platform).enabled and platform not in desired:
-                evidence["activation"] = "failed"
-                notes.append(f"{platform} has no token yet — it starts once one is pasted or set")
+        if self._live.messaging.telegram.enabled and "telegram" not in desired:
+            evidence["activation"] = "failed"
+            notes.append("telegram has no token yet — it starts once one is pasted or set")
         if not notes:
             return ""
         return " — " + "; ".join(notes)
@@ -942,14 +941,8 @@ class ConfigManager:
         Unwired (tests, early boot) keeps the boot snapshot."""
         if self._resolver is None:
             return self._settings
-        values: dict[str, str] = {}
-        for field in (
-            "telegram_bot_token",
-            "discord_bot_token",
-        ):
-            value = await self._resolver.resolve(field.upper())
-            if value:
-                values[field] = value
+        token = await self._resolver.resolve("TELEGRAM_BOT_TOKEN")
+        values = {"telegram_bot_token": token} if token else {}
         # the resolver is the source here — .env is deliberately not read
         return Settings.without_env_file(**values)
 
@@ -1277,9 +1270,7 @@ class ConfigManager:
         if name == "messaging":
             m = live.messaging
             onoff = lambda t: "on" if t.enabled else "off"  # noqa: E731
-            return f"messaging: telegram {onoff(m.telegram)} · discord {onoff(m.discord)}" + (
-                " · WhatsApp on" if m.whatsapp.enabled else ""
-            )
+            return f"messaging: telegram {onoff(m.telegram)} · WhatsApp {onoff(m.whatsapp)}"
         if name == "contacts":
             c = live.contacts
             senders = (
@@ -1289,7 +1280,7 @@ class ConfigManager:
             )
             apps = [
                 f"{app} {s.mode or 'default'} ({len(s.allowlist)})"
-                for app in ("gmail", "telegram", "discord", "whatsapp")
+                for app in ("gmail", "telegram", "whatsapp")
                 if (s := getattr(c, app)) is not None and (s.mode is not None or s.allowlist)
             ]
             own = f" · own lists: {', '.join(apps)}" if apps else ""

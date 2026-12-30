@@ -191,7 +191,8 @@ class TelegramConnector(MessagingConnector):
         unavailable = (
             "file" if origin and not attachments and self._replied_file_name(message) else ""
         )
-        if not text and not attachments and not unavailable:
+        deferred = not origin and self._replied_file_name(message) is not None
+        if not text and not attachments and not unavailable and not deferred:
             return
         handle = f"@{user.username}" if user.username else f"id:{user.id}"
         if origin:
@@ -203,7 +204,8 @@ class TelegramConnector(MessagingConnector):
             len(attachments),
         )
         reply_to = getattr(message, "reply_to_message", None) if origin else None
-        reply_id = reply_to_text = ""
+        reply_to_text = ""
+        reply_id = str(getattr(getattr(message, "reply_to_message", None), "message_id", "") or "")
         reply_sender = "unknown"
         reply_file = None
         selected = getattr(getattr(message, "quote", None), "text", "") or ""
@@ -252,6 +254,7 @@ class TelegramConnector(MessagingConnector):
                 unavailable=unavailable,
                 reply_to_text=reply_to_text,
                 attachments=tuple(attachments),
+                load_files=(lambda: self._collect_attachments(message)) if deferred else None,
                 message_id=str(message_id),
                 sent_at=getattr(message, "date", None),
                 forwarded=bool(getattr(message, "forward_origin", None)),
@@ -272,6 +275,8 @@ class TelegramConnector(MessagingConnector):
             ("video", "video.mp4"),
             ("video_note", "video_note.mp4"),
             ("voice", "voice.ogg"),
+            ("animation", "animation.mp4"),
+            ("sticker", "sticker.webp"),
         ):
             if getattr(message, field, None) is not None:
                 return fallback
@@ -291,7 +296,20 @@ class TelegramConnector(MessagingConnector):
             data = await self._download(photos[-1])
             if data is not None:
                 out.append(Attachment("image", "photo.jpg", "image/jpeg", data))
-        document = getattr(message, "document", None)
+        animation = getattr(message, "animation", None)
+        sticker = getattr(message, "sticker", None)
+        if animation or sticker:
+            item = animation or sticker
+            data = await self._download(item)
+            if data:
+                name = getattr(item, "file_name", None) or (
+                    "animation.mp4" if animation else "sticker.webp"
+                )
+                mime = getattr(item, "mime_type", None) or (
+                    "video/mp4" if animation else "image/webp"
+                )
+                out.append(Attachment(classify_attachment(name, mime), name, mime, data))
+        document = None if animation else getattr(message, "document", None)
         if document is not None:
             name = getattr(document, "file_name", None) or "file"
             media = getattr(document, "mime_type", None) or ""

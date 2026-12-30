@@ -589,3 +589,50 @@ async def test_stuck_live_start_reconnects_even_if_pings_succeed(link, monkeypat
             await asyncio.sleep(0.01)
     assert wa.access.generation > generation and wa.state == "ready"
     assert "did not finish starting live delivery" in caplog.text
+
+
+async def test_contact_media_lookup_rechecks_chat(link):
+    from types import SimpleNamespace
+
+    from aether.memory.contact_files import ContactFiles
+    from aether.origin import owner_message, use_origin
+    from aether.scope import RecallScope, use_scope
+
+    wa, b, s = link
+    await s.receive(wa.access, message(attachments=[file(b.data)]))
+    row, _ = await pending(s)
+    await s.download(wa.access, row)
+    event = await s.read(row["id"])
+    reader = ContactFiles(s.events, s.media, SimpleNamespace(ready_connectors=[]))
+    with use_scope(RecallScope("telegram", "1", "bot", "1", "v")), use_origin(owner_message()):
+        params = {"event_id": event.id, "media_id": event.payload["media_id"]}
+        assert await reader.find("comet", "", 1)
+        assert (await reader.open(params)).data == b.data
+        wa.invalidate()
+        assert not await reader.open(params)
+
+
+@pytest.mark.parametrize("download_first", [False, True])
+async def test_caption_edit_preserves_original_and_unrelated_owner_dialogue(link, download_first):
+    from aether.connectors.whatsapp.sync import Exchange
+
+    wa, bridge, sync = link
+    sync.dialogue.append(Exchange("a", "b", "question", "reply", file_refs=("clip",)))
+    await sync.receive(wa.access, message(attachments=[file(bridge.data)]))
+    if download_first:
+        await sync.download(wa.access, (await pending(sync))[0])
+    await sync.receive(wa.access, message(edited_at=50, body="corrected caption"))
+    if not download_first:
+        await sync.download(wa.access, (await pending(sync))[0])
+    (event,) = await sync.search("corrected")
+    mid = event.payload["media_id"]
+    assert (await sync.media.get(mid, event_id=event.id)).data == bridge.data
+    assert len(bridge.fetches) == 1
+    assert sync.dialogue[-1].file_refs == ("clip",)
+    sync.media._config.storage_quota_mb = 1
+    with pytest.raises(MediaStoreFull):
+        await sync.media.put(b"x" * 1048576, filename="new.txt", origin="telegram")
+    assert (await sync.media.get(mid, event_id=event.id)).data == bridge.data
+    await sync.receive(wa.access, message(flags=["revoked"]))
+    assert not await sync.media.stored(mid)
+    assert sync.dialogue[-1].file_refs == ("clip",)

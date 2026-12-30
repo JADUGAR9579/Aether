@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..config import MediaConfig
 from ..counters import DailyCounters, today
@@ -106,6 +106,32 @@ def main():
 main()
 """
 
+# Only for a targeted request about speech. Stream-copying an entire video
+# to an audio provider would disclose unrelated frames. Work on a single
+# audio track in the same isolated workbench as frame extraction. Reject
+# overflow rather than presenting a truncated recording as its ending.
+AUDIO_SCRIPT = """\
+import glob
+import os
+import subprocess
+
+os.makedirs("artifacts", exist_ok=True)
+source, = glob.glob("input.*")
+probe = subprocess.run([
+    "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+    "stream=index", "-of", "csv=p=0", source,
+], capture_output=True, check=True)
+if not probe.stdout.strip():
+    print("no audio track")
+else:
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-i", source, "-map", "0:a:0",
+        "-map_metadata", "-1", "-ac", "1", "-ar", "16000", "-b:a", "40k",
+        "-fs", "4100000", "artifacts/speech.mp3",
+    ], check=True)
+"""
+
+
 # the binary input's name, by sniffed video type — ffmpeg probes content,
 # the extension just keeps the file recognizable at a glance
 _INPUT_EXTS = {
@@ -161,6 +187,26 @@ class FrameWatcher:
 
     async def watch(self, video: bytes, media_type: str, label: str) -> WatchOutcome:
         spec = build_frames_spec(video, media_type, label)
+        result = await self._dispatch(spec)
+        return result if isinstance(result, WatchOutcome) else self._outcome(result)
+
+    async def audio_track(self, video: bytes, media_type: str) -> bytes | None:
+        """Empty means no track. None means no independent check is available."""
+        spec = replace(
+            build_frames_spec(video, media_type, "Checking video speech"),
+            script_name="speech.py",
+            files={"speech.py": AUDIO_SCRIPT},
+            limits=JobLimits(timeout_seconds=45, max_output_bytes=4_200_000),
+        )
+        result = await self._dispatch(spec)
+        if isinstance(result, WatchOutcome) or result.timed_out or not result.exit_ok:
+            return None
+        if result.stdout.strip() == "no audio track":
+            return b""
+        track = result.artifacts.get("speech.mp3")
+        return track if track and len(track) <= 4_000_000 else None
+
+    async def _dispatch(self, spec: JobSpec) -> JobResult | WatchOutcome:
         day = today()
         if not await self._counters.reserve(
             day, "sandbox_jobs", self._config.max_sandbox_jobs_per_day
@@ -172,7 +218,7 @@ class FrameWatcher:
             await self._counters.release(day, "sandbox_jobs")
             log.info("frame job found no workbench: %s", exc)
             return WatchOutcome(reason="no cloud sandbox could take the job")
-        return self._outcome(result)
+        return result
 
     def _outcome(self, result: JobResult) -> WatchOutcome:
         """A finished job as an outcome — the script's own stdout report

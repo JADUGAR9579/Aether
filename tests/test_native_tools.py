@@ -52,6 +52,7 @@ class NativeKit:
         generator: object | None = None,
         connector: object | None = None,
         surfaces: SurfaceFanout | None = None,
+        work=None,
     ) -> None:
         self.registry = ToolRegistry()
         self.events = events or FakeEventStore()
@@ -66,6 +67,7 @@ class NativeKit:
         self.box = CaptureRequestBox()
         self.count = register_native_tools(
             registry=self.registry,
+            work=work,
             events=self.events,
             entities=self.entities,
             approvals=self.approvals,
@@ -388,14 +390,25 @@ async def test_look_at_media_answers_plainly_when_the_blob_is_gone() -> None:
     assert "no longer stored" in out
 
 
-async def test_look_at_media_refuses_a_non_image_in_plain_words() -> None:
-    store = FakeMediaStore()
-    kept = await store.put(b"ID3" + b"x" * 64, filename="voice.mp3", origin="telegram")
-    kit = NativeKit(media=store, providers=FakeRegistry(FakeProvider([])))
+@pytest.mark.parametrize("prefix, mime", [(b"ID3", "audio/mpeg"), (b"....ftyp", "video/mp4")])
+async def test_inspect_spoken_words_in_original(prefix, mime):
+    import base64
 
-    out = await kit.run("look_at_media", {"media_id": kept.media_id})
-    assert "not an image" in out
-    assert "audio" in out
+    store = FakeMediaStore()
+    original = prefix + b"x" * 64
+    kept = await store.put(original, filename="recording", origin="telegram")
+    model = FakeProvider([Turn(text="00:02 The student said forty-seven.")])
+    kit = NativeKit(media=store, providers=FakeRegistry(model))
+    question = "What did the student say last?"
+    outcome = await kit.registry.execute_outcome(
+        "look_at_media", {"media_id": kept.media_id, "question": question}
+    )
+    assert "forty-seven" in outcome.message
+    assert outcome.observations == (outcome.message,)
+    system, messages, tools = model.calls[0]
+    assert not tools and "speaker" in system and question in messages[0].text
+    block = next(b for b in messages[0].blocks if getattr(b, "media_type", "") == mime)
+    assert base64.b64decode(block.data_b64) == original
 
 
 async def test_look_at_media_without_vision_says_so_plainly() -> None:
@@ -1053,3 +1066,15 @@ async def test_generate_image_delegates_to_the_generator() -> None:
     assert await kit.run("generate_image", {"prompt": "a red cat"}) == "made"
 
     assert generator.calls == [{"prompt": "a red cat"}]
+
+
+async def test_unverified_attachment_reference_is_not_a_success_or_deletion():
+    store = FakeMediaStore()
+    kept = await store.put(b"\xff\xd8\xfffixture", filename="photo.jpg", origin="telegram")
+    model = FakeProvider([Turn(text="A green leaf")])
+    tools = NativeKit(media=store, providers=FakeRegistry(model)).registry
+    bad = await tools.execute_outcome("media__view", {"media_id": kept.media_id, "event_id": 999})
+    assert bad.is_error and bad.status == "unavailable" and not bad.observations
+    assert "no longer stored" not in bad.message and not model.calls
+    good = await tools.execute_outcome("media__view", {"media_id": kept.media_id})
+    assert good.observations == ("A green leaf",)

@@ -127,7 +127,7 @@ def _recorders():
 async def test_disabled_config_runs_nothing() -> None:
     store, counters = FakeProactiveStore(), FakeCounters()
     skill = FakeSkill(found=[Opportunity(key="k", skill="followups", label="x", score=5.0)])
-    worker = _worker(store, counters, AppConfig(), [skill])  # enabled=False
+    worker = _worker(store, counters, AppConfig(proactive=ProactiveConfig(enabled=False)), [skill])
     assert await worker.cycle() == 0
     assert skill.detect_calls == 0
     assert store.claims == []

@@ -14,10 +14,8 @@ database reader cannot use the tag to confirm that some known file is
 stored here, the way a bare sha256 column would let them.
 
 Eviction is least-recently-used — put (including dedup hits) and get
-both bump last_used_at — and skips anything a pending approval or an
-undelivered task result still references. The protected set comes from
-the reference columns filtered by status, so a missed clear or a lazy
-expiry can never strand a blob or starve the quota. A put that would
+both bump last_used_at — and skips WhatsApp originals and files still
+needed by pending actions or undelivered task results. A put that would
 breach the quota with nothing evictable raises MediaStoreFull; callers
 turn that into a plain note, never a crash.
 """
@@ -32,8 +30,15 @@ from typing import Any
 
 from ..config import MediaConfig
 from ..memory.crypto import Cipher, CryptoError
-from ..memory.storage import PROTECTED_MEDIA
-from ..scope import eligible, in_model_context, owner_source, require_access, scope_key
+from ..memory.storage import PROTECTED_MEDIA, lock_media
+from ..scope import (
+    eligible,
+    in_model_context,
+    owner_source,
+    require_access,
+    scope_key,
+    upload_scope,
+)
 
 log = logging.getLogger("aether.media")
 
@@ -56,7 +61,18 @@ def sniff_media_type(data: bytes) -> str:
         return "image/gif"
     if data[:4] == _WEBP and data[8:12] == b"WEBP":
         return "image/webp"
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "audio/wav"
+    if data[:4] == b"fLaC":
+        return "audio/flac"
     if data[4:8] == b"ftyp":
+        brand = data[8:12]
+        if brand in (b"M4A ", b"M4B "):
+            return "audio/mp4"
+        if brand in (b"heic", b"heix", b"hevc", b"hevx"):
+            return "image/heic"
+        if brand in (b"avif", b"avis"):
+            return "image/avif"
         return "video/mp4"
     if data[:4] == b"\x1a\x45\xdf\xa3":
         return "video/webm"
@@ -145,13 +161,16 @@ class MediaStore:
             raise ValueError("the media store refuses empty bytes")
         if transaction is None:
             await require_access()
-        key = scope_key() if origin != "whatsapp" else ""
+        key = scope_key() if origin not in ("whatsapp", "contact_upload") else ""
         mac = self._cipher.media_tag(data, origin, key)
         media_type = sniff_media_type(data)
         async with (
             nullcontext(transaction) if transaction else self._pool.acquire() as conn,
             conn.transaction(),
         ):
+            # Serialize capacity checks across all writers, including downloads.
+            # Otherwise concurrent inserts can both fit the same remaining space.
+            await lock_media(conn)
             # one statement settles the race: the first same-bytes put
             # inserts, every later one lands on the conflict path and
             # walks away with the existing id (and a fresh last_used_at)
@@ -220,22 +239,44 @@ class MediaStore:
         return await self.get(media_id, max_bytes=len(data)) if media_id else None
 
     async def get(
-        self, media_id: int, *, event_id: int | None = None, max_bytes: int | None = None
+        self,
+        media_id: int,
+        *,
+        event_id: int | None = None,
+        max_bytes: int | None = None,
+        contact_check=None,
     ) -> MediaRecord | None:
-        """One blob opened, its last use refreshed. None means the caller
-        should say the plain words — gone, evicted, or unreadable all
-        read the same from the outside and never raise."""
+        record, _ = await self.read_original(
+            media_id, event_id=event_id, max_bytes=max_bytes, contact_check=contact_check
+        )
+        return record
+
+    async def read_original(
+        self,
+        media_id: int,
+        *,
+        event_id: int | None = None,
+        max_bytes: int | None = None,
+        contact_check=None,
+    ) -> tuple[MediaRecord | None, str]:
+        """Keep a failed access check distinct from absence and unreadable bytes."""
         row = await self._pool.fetchrow(
             "SELECT size, bytes_enc, meta_enc FROM media_blobs WHERE id = $1 AND ($2::bigint IS NULL OR size <= $2)",
             media_id,
             max_bytes,
         )
         if row is None:
-            return None
+            return None, "missing" if max_bytes is None else "unavailable"
         meta = self._meta(row, media_id)
         if (
             not meta
-            or not self._visible(meta)
+            or (meta.get("origin") != "whatsapp" and not self._visible(meta))
+            or (
+                meta.get("origin") == "contact_upload"
+                and (
+                    not contact_check or not event_id or not await contact_check(event_id, media_id)
+                )
+            )
             or (
                 meta.get("origin") == "whatsapp"
                 and (
@@ -245,14 +286,14 @@ class MediaStore:
                 )
             )
         ):
-            return None
+            return None, "unavailable"
         try:
             data = self._cipher.decrypt_bytes(
                 row["bytes_enc"], aad=f"media:{AAD_COLUMN}:{media_id}"
             )
         except CryptoError:
-            log.warning("media %s is undecryptable — reading as no longer stored", media_id)
-            return None
+            log.warning("Could not read encrypted file contents.")
+            return None, "unreadable"
         await self._pool.execute(
             "UPDATE media_blobs SET last_used_at = now() WHERE id = $1",
             media_id,
@@ -260,13 +301,20 @@ class MediaStore:
         if meta.get("origin") == "whatsapp" and not await self.whatsapp.file_allowed(
             event_id, media_id
         ):
-            return None
+            return None, "unavailable"
+        if meta.get("origin") == "contact_upload" and not await contact_check(event_id, media_id):
+            return None, "unavailable"
         return MediaRecord(
             media_id=media_id,
             filename=str(meta.get("filename", "")),
             media_type=str(meta.get("media_type", "")),
             size=int(row["size"]),
             data=data,
+        ), ""
+
+    async def stored(self, media_id):
+        return await self._pool.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM media_blobs WHERE id=$1)", media_id
         )
 
     async def recent(self, limit: int = 8) -> list[MediaSummary]:
@@ -285,7 +333,11 @@ class MediaStore:
         for row in rows:
             media_id = int(row["id"])
             meta = self._meta(row, media_id)
-            if not meta or not self._visible(meta) or meta.get("origin") == "whatsapp":
+            if (
+                not meta
+                or not self._visible(meta)
+                or meta.get("origin") in ("whatsapp", "contact_upload")
+            ):
                 continue
             summaries.append(
                 MediaSummary(
@@ -301,6 +353,11 @@ class MediaStore:
 
     @staticmethod
     def _visible(meta):
+        # Owner uploads follow enrollment, not a rotating socket lease. Do
+        # not change the scope of edits, generated files or contact media.
+        if meta.get("origin") == "whatsapp_upload":
+            with upload_scope():
+                return bool(meta.get("scope")) and eligible(meta["scope"])
         return eligible(
             meta.get("scope"),
             owner_wide=not in_model_context() or owner_source(meta.get("origin") or "local"),
@@ -334,11 +391,19 @@ class MediaStore:
         if total <= self.quota_bytes:
             return
         need = total - self.quota_bytes
-        evictable = await conn.fetchrow(
-            "SELECT COALESCE(SUM(size), 0) AS freeable FROM media_blobs"
-            " WHERE id <> $1"
-            f" AND id NOT IN ({PROTECTED_MEDIA})",
+        # Owner uploads are separate from mirrored chat attachments. Do not
+        # classify a blob under a retired key by comparing current blind tokens.
+        eligible_sql = f"""id <> $1 AND key_version=$2 AND origin_token <> $3
+            AND NOT EXISTS (SELECT 1 FROM whatsapp_messages WHERE media_id=media_blobs.id)
+            AND id NOT IN ({PROTECTED_MEDIA})"""
+        params = (
             media_id,
+            self._cipher.key_id,
+            self._cipher.blind_token("source", "whatsapp_upload"),
+        )
+        evictable = await conn.fetchrow(
+            f"SELECT COALESCE(SUM(size), 0) AS freeable FROM media_blobs WHERE {eligible_sql}",
+            *params,
         )
         if int(evictable["freeable"]) < need:
             raise MediaStoreFull("media storage is full — nothing unreferenced is left to remove")
@@ -350,12 +415,11 @@ class MediaStore:
             "  SELECT id FROM ("
             "    SELECT id, size,"
             "           SUM(size) OVER (ORDER BY last_used_at ASC, id ASC) AS running"
-            "    FROM media_blobs WHERE id <> $1"
-            f"    AND id NOT IN ({PROTECTED_MEDIA})"
-            "  ) ranked WHERE running - size < $2"
+            f"    FROM media_blobs WHERE {eligible_sql}"
+            "  ) ranked WHERE running - size < $4"
             ")"
             " DELETE FROM media_blobs WHERE id IN (SELECT id FROM doomed)",
-            media_id,
+            *params,
             need,
         )
         log.info("evicted %d bytes of media to fit the quota", need)

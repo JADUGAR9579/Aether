@@ -583,8 +583,7 @@ async def test_contacts_feed_lists_apps_with_their_own_slices() -> None:
     assert apps["gmail"]["allowlist"] == [
         {"platform": "gmail", "handle": "friend@example.com", "list": "app"}
     ]
-    # discord: nothing connected, nothing configured — no card
-    assert "discord" not in apps
+    assert "whatsapp" not in apps
 
 
 async def test_contacts_feed_lists_a_connected_direct_provider_app() -> None:
@@ -618,14 +617,14 @@ async def test_add_contact_writes_through_the_manager_and_audits() -> None:
         response = await client.post(
             "/api/contacts/allowlist",
             params={"token": "secret"},
-            json={"platform": "discord", "handle": "@priya"},
+            json={"platform": "telegram", "handle": "@priya"},
         )
     assert response.status_code == 200
     assert manager.set_calls == [
         {
             "op": "add",
             "path": "contacts.allowlist",
-            "value": {"platform": "discord", "handle": "@priya"},
+            "value": {"platform": "telegram", "handle": "@priya"},
             "source": "panel",
         }
     ]
@@ -730,7 +729,7 @@ async def test_app_contacts_add_and_remove_route_to_the_app_slice() -> None:
         )
         await client.request(
             "DELETE",
-            "/api/contacts/apps/discord/allowlist",
+            "/api/contacts/apps/telegram/allowlist",
             params={"token": "secret"},
             json={"handle": "@friend"},
         )
@@ -745,8 +744,8 @@ async def test_app_contacts_add_and_remove_route_to_the_app_slice() -> None:
         },
         {
             "op": "remove",
-            "path": "contacts.discord.allowlist",
-            "value": {"platform": "discord", "handle": "@friend"},
+            "path": "contacts.telegram.allowlist",
+            "value": {"platform": "telegram", "handle": "@friend"},
             "source": "panel",
         },
     ]
@@ -853,7 +852,6 @@ async def test_apps_feed_reports_configured_connectors_and_capabilities() -> Non
     config = AppConfig(
         messaging=MessagingConfig(
             telegram=PlatformToggle(enabled=True),
-            discord=PlatformToggle(enabled=False),
         ),
         mcp_servers=[
             MCPServerConfig(name="mail", transport=TransportConfig(type="http", url="https://x")),
@@ -869,7 +867,7 @@ async def test_apps_feed_reports_configured_connectors_and_capabilities() -> Non
     data = response.json()
     # no resolver wired → no keys known → has_token is honestly False
     assert {"name": "telegram", "enabled": True, "has_token": False} in data["connectors"]
-    assert {"name": "discord", "enabled": False, "has_token": False} in data["connectors"]
+    assert len(data["connectors"]) == 1
     # no tools registry wired → not connected, zero actions
     assert data["mcp_servers"] == [
         {"name": "mail", "transport": "http", "enabled": True, "connected": False, "actions": 0}
@@ -878,7 +876,7 @@ async def test_apps_feed_reports_configured_connectors_and_capabilities() -> Non
     assert data["contacts_mode"] == "enforce"
     # the catalog rides along so the panel never hardcodes the chat-surface
     # list — direct apps come from /api/providers, fetched live
-    assert {c["key"] for c in data["catalog"]} == {"telegram", "discord"}
+    assert {c["key"] for c in data["catalog"]} == {"telegram", "whatsapp"}
     assert all(set(c) == {"key", "name", "blurb", "kind"} for c in data["catalog"])
 
 
@@ -1701,7 +1699,6 @@ async def test_settings_feed_carries_groups_kinds_and_apply_notes() -> None:
         "GROQ_API_KEY",
         "NVIDIA_API_KEY",
         "TELEGRAM_BOT_TOKEN",
-        "DISCORD_BOT_TOKEN",
         "TAVILY_API_KEY",
         "MODAL_TOKEN_ID",
         "MODAL_TOKEN_SECRET",
@@ -1711,7 +1708,7 @@ async def test_settings_feed_carries_groups_kinds_and_apply_notes() -> None:
         "GITHUB_ACTIONS_TOKEN",
     }
     assert creds["TELEGRAM_BOT_TOKEN"]["set"] is True
-    assert creds["DISCORD_BOT_TOKEN"]["set"] is False
+    assert creds["TAVILY_API_KEY"]["set"] is False
     assert all(set(c) == {"name", "label", "hint", "set"} for c in data["credentials"])
 
 
@@ -1868,19 +1865,19 @@ async def test_credential_paste_is_write_only_and_audits_the_name() -> None:
     app.state.resolver = _Resolver()
     async with _client(app) as client:
         response = await client.put(
-            "/api/settings/credentials/DISCORD_BOT_TOKEN",
+            "/api/settings/credentials/TELEGRAM_BOT_TOKEN",
             params={"token": "secret"},
-            json={"value": "discord-token-1"},
+            json={"value": "telegram-token-1"},
         )
     assert response.status_code == 200
-    assert store.stored == {"DISCORD_BOT_TOKEN": "discord-token-1"}
+    assert store.stored == {"TELEGRAM_BOT_TOKEN": "telegram-token-1"}
     # the audit row carries the name only — the value is nowhere in it
     assert audit.entries[0]["tool_name"] == "store_app_secret"
-    assert audit.entries[0]["params"] == {"name": "DISCORD_BOT_TOKEN"}
+    assert audit.entries[0]["params"] == {"name": "TELEGRAM_BOT_TOKEN"}
     assert audit.entries[0]["outcome"] == "stored encrypted — value never recorded"
     # the response is the fresh feed — the value never rides back out
     text = response.text
-    assert "discord-token-1" not in text
+    assert "telegram-token-1" not in text
     assert {c["name"] for c in response.json()["credentials"]}
 
 
@@ -1918,9 +1915,9 @@ async def test_credential_paste_for_a_disabled_surface_waits_for_the_toggle() ->
     app.state.resolver = _Resolver()
     async with _client(app) as client:
         response = await client.put(
-            "/api/settings/credentials/DISCORD_BOT_TOKEN",
+            "/api/settings/credentials/TELEGRAM_BOT_TOKEN",
             params={"token": "secret"},
-            json={"value": "discord-token-1"},
+            json={"value": "telegram-token-1"},
         )
     assert response.status_code == 200
     # nothing to reconcile — the surface's own toggle write will do it
@@ -1990,7 +1987,7 @@ async def test_credential_paste_refuses_the_unknown_and_the_empty() -> None:
             json={"value": "x"},
         )
         empty = await client.put(
-            "/api/settings/credentials/DISCORD_BOT_TOKEN",
+            "/api/settings/credentials/TELEGRAM_BOT_TOKEN",
             params={"token": "secret"},
             json={"value": "   "},
         )
@@ -2346,11 +2343,11 @@ async def test_panel_rejects_swapped_or_missing_action_reference():
         assert not agent.calls
 
 
-async def test_panel_owner_field_preserves_discord_digits():
+async def test_panel_owner_field_preserves_telegram_digits():
     from test_config_store import _manager
 
     manager, _, config = _manager()
-    path = "messaging.discord.owner_id"
+    path = "messaging.telegram.owner_id"
     url = f"/api/settings/fields/{path}"
     value = "987654321012345679"
     async with _client(_app(None, config=config, config_manager=manager)) as client:

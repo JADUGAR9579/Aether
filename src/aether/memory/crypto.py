@@ -232,6 +232,8 @@ class Cipher:
         if scope:
             return self.blind_token("chat.media", scope.encode() + self.dedup_mac(data))
         tag = self.dedup_mac(data)
+        if origin == "contact_upload":
+            return self.blind_token("contact.media", tag)
         return self.blind_token("whatsapp.media", tag) if origin == "whatsapp" else tag
 
     def blind_token(self, purpose: str, value: str | bytes) -> bytes:

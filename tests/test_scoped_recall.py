@@ -1946,3 +1946,14 @@ def test_clock_arithmetic_keeps_period(facts, equation, accepted):
     )
     assert findings
     assert all(f.supported for f in findings) is accepted
+
+
+@pytest.mark.integration
+async def test_unrelated_web_observation_never_qualifies_as_a_recording(conversation):
+    run, fetch, _ = conversation
+    fetch.return_value = replace(
+        fetch.return_value, text="A newsletter about students and the SWASTIK robot."
+    )
+    await run(1, "Read the newsletter", *lookup())
+    provider, _ = await run(2, "Do we have a video of a robot and students?")
+    assert "SWASTIK" not in _working_context(provider)

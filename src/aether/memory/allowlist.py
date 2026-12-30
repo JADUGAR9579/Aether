@@ -46,6 +46,7 @@ PLAINTEXT_ALLOWLIST: dict[str, frozenset[str]] = {
             "key_version",
             "source_token",
             "dedup_mac",
+            "upload_token",
             "indexed_at",
             "created_at",
         }
@@ -55,8 +56,10 @@ PLAINTEXT_ALLOWLIST: dict[str, frozenset[str]] = {
         {"id", "identity_id", "platform_token", "normalized_token", "created_at", "key_version"}
     ),
     "entity_notes": frozenset({"id", "identity_id", "created_at", "key_version"}),
+    "discussion_topics": frozenset({"scope_token", "topic_token", "last_id", "key_version"}),
     "chat_messages": frozenset(
         {
+            "topic_token",
             "id",
             "direction",
             "surface_token",
@@ -359,6 +362,7 @@ SEALED_COLUMNS: dict[str, frozenset[str]] = {
     "identities": frozenset({"profile_enc"}),
     "identity_handles": frozenset({"handle_enc"}),
     "entity_notes": frozenset({"payload_enc"}),
+    "discussion_topics": frozenset({"state_enc"}),
     "chat_messages": frozenset({"payload_enc"}),
     "write_operations": frozenset({"binding_enc", "receipt_enc"}),
     "pending_approvals": frozenset(

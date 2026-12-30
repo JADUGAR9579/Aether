@@ -73,8 +73,7 @@ async def test_shadow_turn_and_owner_inspection(db, monkeypatch, enabled):
     )
     kit = _chat(world, db, provider)
     config = kit.loop._config
-    if enabled:
-        config.continuity_ceiling = "local"
+    config.continuity_ceiling = "local" if enabled else "off"
     web = WebTools(resolver=None, counters=None, config=config)
     monkeypatch.setattr(
         "aether.web.fetch_page",

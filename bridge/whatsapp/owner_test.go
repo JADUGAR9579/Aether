@@ -198,3 +198,43 @@ func TestSelfUploadRequiresExplicitLiveCaption(t *testing.T) {
 		t.Fatal("view once file")
 	}
 }
+
+func TestSelfQuoteFileReference(t *testing.T) {
+	s := sampleStream()
+	b := s.filter
+	jid, _ := types.ParseJID(b.account)
+	e := &events.Message{Info: types.MessageInfo{ID: "photo", Timestamp: time.Now(), MessageSource: types.MessageSource{IsFromMe: true, Chat: jid, Sender: jid}}}
+	e.Info.DeviceSentMeta = &types.DeviceSentMeta{DestinationJID: b.account}
+	key := bytes.Repeat([]byte{1}, 32)
+	image := &waE2E.ImageMessage{MediaKey: key, FileSHA256: key, FileEncSHA256: bytes.Repeat([]byte{3}, 32), DirectPath: new("/file"), FileLength: new(uint64(321))}
+	e.Message = &waE2E.Message{ImageMessage: image}
+	if !s.enqueue(e, "live") || len(s.live) != 0 || len(s.selfFiles) != 1 {
+		t.Fatal("exposed ordinary self-chat media or lost reference")
+	}
+	ctx := &waE2E.ContextInfo{StanzaID: new("photo"), QuotedMessage: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: new("receipt"), JPEGThumbnail: []byte{255, 216, 255}}}}
+	e.Info.ID = "reply"
+	e.Message = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new("/a price?"), ContextInfo: ctx}}
+	m := b.normalize(e, "live")
+	q := m["quote"].(map[string]any)
+	if q["preview"] == nil || q["missing_file"] != true {
+		t.Fatal(q)
+	}
+	s.linkSelfFile(e, "live", m)
+	if q["file"] == nil || q["text"] != "receipt" || q["missing_file"] != nil {
+		t.Fatal(q)
+	}
+	ctx.QuotedMessage.ImageMessage.FileSHA256 = bytes.Repeat([]byte{4}, 32)
+	m = b.normalize(e, "live")
+	s.linkSelfFile(e, "live", m)
+	if m["quote"].(map[string]any)["file"] != nil {
+		t.Fatal("conflicting digest")
+	}
+	ctx.QuotedMessage = &waE2E.Message{ViewOnceMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{ImageMessage: image}}}
+	if b.normalize(e, "live")["quote"] != nil {
+		t.Fatal("private media")
+	}
+	ctx.QuotedMessage = &waE2E.Message{PtvMessage: &waE2E.VideoMessage{MediaKey: key, FileSHA256: key, FileEncSHA256: bytes.Repeat([]byte{3}, 32), DirectPath: new("/clip")}}
+	if b.normalize(e, "live")["quote"].(map[string]any)["file"] == nil {
+		t.Fatal("quoted video note")
+	}
+}

@@ -202,6 +202,10 @@ class PollResult:
     # after the payload is durably ingested; an empty payload commits at once
     poll_key: str = ""
     cursor: dict[str, str] = field(default_factory=dict)
+    mail_account: str = ""
+    mail_files: dict[str, Callable[[], Awaitable[list]]] = field(
+        default_factory=dict, repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True)

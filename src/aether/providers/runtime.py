@@ -78,6 +78,10 @@ def _binding(connection: ProviderConnection) -> dict[str, Any]:
     }
 
 
+def _mail_account(connection):
+    return str(connection.account_id or connection.account_label or connection.created_at)
+
+
 class ProviderContext:
     """What a provider tool handler gets: the connection and safe HTTP."""
 
@@ -98,6 +102,7 @@ class ProviderContext:
         # cursor values a poll earns but must not commit before the caller
         # has durably ingested the payload; the runtime owns the commit
         self._pending: dict[str, str] = {}
+        self.mail_files = {}
 
     def stage_sync(self, key: str, value: str) -> None:
         self._pending[key] = value
@@ -819,6 +824,12 @@ class ProviderRuntime:
 
     # -- polling ------------------------------------------------------------
 
+    async def mail_account(self):
+        connection = await self._connection_or_none("google")
+        if connection and connection.status == "active" and "gmail" not in connection.disabled_apps:
+            return _mail_account(connection)
+        return ""
+
     async def poll_due(self, now: datetime | None = None) -> list[PollResult]:
         if self._store is None or self._oauth is None or not self._config.providers.enabled:
             return []
@@ -883,6 +894,10 @@ class ProviderRuntime:
                                     payload=payload,
                                     poll_key=poll.key,
                                     cursor=ctx.pending,
+                                    mail_files=ctx.mail_files,
+                                    mail_account=_mail_account(connection)
+                                    if app.key == "gmail"
+                                    else "",
                                 )
                             )
                         elif ctx.pending:

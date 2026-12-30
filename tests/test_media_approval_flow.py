@@ -88,8 +88,8 @@ async def test_a_missing_file_refuses_the_park_with_a_plain_reason() -> None:
 
     assert kit.approvals.media_ids == []
     assert surface.approvals == []
-    assert "no longer stored" in result.content
-    assert "send the file again" in result.content
+    assert "couldn't open" in result.content
+    assert "Nothing was sent" in result.content
 
 
 async def test_a_plain_park_neither_refuses_nor_passes_media() -> None:

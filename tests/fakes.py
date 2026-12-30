@@ -462,7 +462,7 @@ class FakeTranscript:
         self.appended: list[tuple[str, str, str]] = []
 
     async def append(
-        self, surface: str, direction: str, text: str, *, exchange="", file_refs=()
+        self, surface: str, direction: str, text: str, *, exchange="", file_refs=(), thread=None
     ) -> None:
         self.appended.append((surface, direction, text))
         self.rows.append(
@@ -472,7 +472,8 @@ class FakeTranscript:
                 "text": text,
                 "at": "",
                 "scope": scope_key(),
-                **({"exchange": exchange, "file_refs": file_refs} if file_refs else {}),
+                **({"exchange": exchange, "file_refs": file_refs} if exchange else {}),
+                **(thread or {}),
             }
         )
 
@@ -542,6 +543,25 @@ class FakeSurfaceConnector:
         self.results_presented.append((task_id, text, tuple(options)))
 
 
+def linked_whatsapp():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from aether.origin import WhatsAppOrigin
+
+    wa = FakeSurfaceConnector("whatsapp")
+    wa.identity = WhatsAppOrigin("account", "1", "1", 5, 2, 1)
+    wa.approval_destination = wa.identity.destination
+    wa.sync = SimpleNamespace(
+        version=1,
+        conversation=Mock(return_value=[]),
+        remember=Mock(),
+        authorized=AsyncMock(return_value=True),
+        recall=AsyncMock(return_value=""),
+    )
+    return wa
+
+
 class FakeSchedStore:
     """Scheduler-store double for worker tests: claims due, records marks."""
 
@@ -599,7 +619,10 @@ class FakeEventStore:
         meta=None,
         dedup_key=None,
         owner_chat=False,
+        save_original=None,
     ):
+        if save_original and (original := await save_original(None)):
+            payload = {**payload, "media_id": original.media_id}
         self.ingested.append({"source": source, "kind": kind, "payload": payload, "sender": sender})
         self.ingest_calls.append(
             {
@@ -629,6 +652,12 @@ class FakeEventStore:
 
     async def max_id(self) -> int:
         return max(self.events, default=0)
+
+    async def owner_uploads(self, refs):
+        return [e for e in await self.recent_uploads() if e.meta.get("source_message") in refs]
+
+    async def whatsapp_uploads(self, refs):
+        return [e for e in await self.recent_uploads() if e.payload.get("source_message") in refs]
 
     async def recent_uploads(self):
         return [event for event in self.events.values() if event.kind.startswith("shared_")]
@@ -693,6 +722,7 @@ class FakeMediaStore:
         width: int | None = None,
         height: int | None = None,
         duration_s: float | None = None,
+        transaction=None,
     ) -> MediaRef:
         if not data:
             raise ValueError("the media store refuses empty bytes")
@@ -726,6 +756,10 @@ class FakeMediaStore:
 
     async def get(self, media_id: int) -> MediaRecord | None:
         return self.rows.get(media_id)
+
+    async def read_original(self, media_id, **kwargs):
+        record = await self.get(media_id)
+        return record, "" if record else "missing"
 
     async def recent(self, limit: int = 8) -> list[MediaSummary]:
         ids = sorted(self.rows, reverse=True)[:limit]

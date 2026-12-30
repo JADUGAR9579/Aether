@@ -6,10 +6,6 @@
 # Every field is marked REQUIRED or optional with its default. Structure
 # only: agent cadence, thresholds and budgets default in code.
 
-# Only "off" is supported. This deployment limit does not disable existing
-# memory or grant consent. Review choices in Memory & Context after restore.
-continuity_ceiling: "off"
-
 llm:
   # REQUIRED one of: anthropic | openai | gemini | ollama | nvidia | groq
   provider: anthropic
@@ -56,14 +52,13 @@ messaging:
   # optional (default: false) requires TELEGRAM_BOT_TOKEN
   telegram:
     enabled: false
-  # optional (default: false) requires DISCORD_BOT_TOKEN
-  discord:
-    enabled: false
-  # Live WhatsApp access remains disabled. For newly authorized external
+    owner_id: null  # your numeric Telegram user ID
+  # Link in Apps & Permissions. For newly authorized external
   # messages the random wait is followed by brief reading and typing time.
   # Both limits are whole seconds from 0 to 3600. Schedules bypass pacing.
   whatsapp:
     enabled: false
+    # mode: dedicated  # dedicated | personal
     pacing: true
     delay_min_seconds: 30
     delay_max_seconds: 300
@@ -78,7 +73,7 @@ contacts:
   telegram:
     mode: null
     allowlist: []
-  discord:
+  whatsapp:
     mode: null
     allowlist: []
 
@@ -88,6 +83,11 @@ authz:
   # optional (default: 24)
   approval_ttl_hours: 24.0
 
+# Initial level for a fresh database and maximum ongoing-work level.
+# Existing owner choices never increase on restart.
+# "off" | local | learning | handoff | delegation
+continuity_ceiling: delegation
+
 memory:
   # Your IANA time zone for chat and deadlines
   default_timezone: Asia/Kolkata
@@ -95,8 +95,9 @@ memory:
   enrichment: true
   # optional (default: true)
   query_pipeline: true
-  # optional (default: false)
-  summaries: false
+  # optional (default: true)
+  summaries: true
+  query_rerank: true
   # optional (default: 10)
   summary_thread_messages: 10
   # optional (default: 1500)
@@ -128,12 +129,14 @@ tools:
   manifest_audit: enforce
 
 proactive:
-  # optional (default: false)
-  enabled: false
+  # optional (default: true)
+  enabled: true
   skills:
     - followups
     - research
     - media
+    - preparation
+    - draft_review
   # optional (default: true)
   reminders_enabled: true
   # optional (default: 0.15)

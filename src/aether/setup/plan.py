@@ -26,7 +26,7 @@ _FIELD_TO_ENV = {
     "apps": "APPS",
     "channels": "CHANNELS",
     "telegram_owner_id": "TELEGRAM_OWNER_ID",
-    "discord_owner_id": "DISCORD_OWNER_ID",
+    "whatsapp_mode": "WHATSAPP_MODE",
     "plan": "PLAN",
     "service_name": "SERVICE_NAME",
     "region": "REGION",
@@ -63,7 +63,6 @@ SECRET_KEYS = (
     "LINKEDIN_CLIENT_ID",
     "LINKEDIN_CLIENT_SECRET",
     "TELEGRAM_TOKEN",
-    "DISCORD_TOKEN",
     "UPTIME_API_KEY",
 )
 
@@ -97,7 +96,7 @@ class SetupPlan:
     apps: list[str] = field(default_factory=list)
     channels: list[str] = field(default_factory=list)
     telegram_owner_id: str = ""
-    discord_owner_id: str = ""
+    whatsapp_mode: str = "dedicated"
     plan: str = "free"
     service_name: str = "aether"
     region: str = "oregon"
@@ -167,11 +166,10 @@ def plan_from_mapping(data: Mapping[str, Any]) -> SetupPlan:
 
 
 def secrets_from_mapping(data: Mapping[str, Any]) -> dict[str, str]:
-    return {
-        key: str(value)
-        for key, value in data.items()
-        if key.upper() in SECRET_KEYS and str(value).strip()
-    }
+    secrets = {key.upper(): str(value) for key, value in data.items() if str(value).strip()}
+    if "TELEGRAM_BOT_TOKEN" in secrets:
+        secrets.setdefault("TELEGRAM_TOKEN", secrets["TELEGRAM_BOT_TOKEN"])
+    return {key: value for key, value in secrets.items() if key in SECRET_KEYS}
 
 
 def parse_env(text: str) -> dict[str, str]:

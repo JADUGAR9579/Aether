@@ -842,3 +842,19 @@ async def test_scoped_pdf_parser_uses_installed_reader():
     writer.write(data)
     text = await scoped_document(data.getvalue(), "application/pdf", "sample.pdf")
     assert "hello world" in text
+
+
+async def test_scoped_reinspection_recognizes_known_office_documents_only():
+    from aether.connectors.attachments import scoped_document
+
+    document = _zip(
+        {
+            "word/document.xml": (
+                b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                b"<w:body><w:p><w:r><w:t>Friday submission</w:t></w:r></w:p></w:body></w:document>"
+            )
+        }
+    )
+    assert await scoped_document(document, "application/zip", "report.docx") == "Friday submission"
+    assert not await scoped_document(document, "application/zip", "unknown.zip")
+    assert await scoped_document(b"Updated estimate", "text/plain", "notes") == "Updated estimate"

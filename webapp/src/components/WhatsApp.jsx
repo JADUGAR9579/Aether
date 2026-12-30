@@ -80,7 +80,7 @@ export default function WhatsApp({ onReady }) {
     try {
       if (remove) {
         await whatsapp("/history/" + selected.id, "DELETE");
-        setNotice("Saved messages and attachments deleted.");
+        setNotice(selected.owner_history ? "Saved conversations with Aether deleted." : "Saved messages and attachments deleted.");
         setSelected(null);
       }
       setHistory(await whatsapp("/history"));
@@ -139,7 +139,7 @@ export default function WhatsApp({ onReady }) {
     if (mode) reset();
     else if (!open && !linked && available) {
       setNotice("");
-      setMode("choose");
+      setMode(status.mode || "choose");
     } else {
       setSelected(null);
       setHistory(null);
@@ -168,6 +168,10 @@ export default function WhatsApp({ onReady }) {
           <Button onClick={() => setMode("personal")}>Personal account</Button>
           <p>Filtering off allows all chats. Turn on filtering to limit access to selected chats.</p>
         </> : !step ? <>
+          <p>{mode === "dedicated"
+            ? "Separate number: Aether can read every chat and group on this number."
+            : "Personal account: Turn on filtering to limit access to selected chats. Otherwise all chats are included."}</p>
+          <Button disabled={busy} onClick={() => { setOwner(""); setMode("choose"); }}>Change account type</Button>
           {mode === "dedicated" && <label>Your other WhatsApp number, including country code
             <Field type="tel" autoComplete="off" value={owner} onChange={e => setOwner(e.target.value)} />
           </label>}
@@ -184,15 +188,15 @@ export default function WhatsApp({ onReady }) {
           <Button kind="primary" disabled={busy} onClick={() => update("confirm")}>Confirm account</Button>
         </>}
       </>}
-      {status && (open || mode === "choose") && <>
+      {status && (open || (mode && !step)) && <>
         <button className="text-xs text-ink-3 hover:underline" disabled={busy} onClick={() => { setSelected(null); history ? setHistory(null) : manageHistory(false); }}>
           {history ? "Close saved history" : "Manage saved history"}
         </button>
         {history?.length === 0 && <p>No saved WhatsApp history.</p>}
         {history?.map(item => <div key={item.id}>
-          <p>Account {item.account} · {plainText(item.chat)} · {item.count} messages</p>
+          <p>{item.owner_history ? "All accounts" : `Account ${item.account}`} · {plainText(item.chat)} · {item.count} messages</p>
           {selected?.id === item.id ? <>
-            <p>Erase saved messages, descriptions and attachments for this chat? This cannot be undone.</p>
+            <p>{item.owner_history ? "Erase saved conversations with Aether for all WhatsApp accounts? This cannot be undone." : "Erase saved messages, descriptions and attachments for this chat? This cannot be undone."}</p>
             <Button disabled={busy} onClick={() => manageHistory(true)}>Delete permanently</Button>
             <Button disabled={busy} onClick={() => setSelected(null)}>Cancel</Button>
           </> : <Button disabled={busy} onClick={() => setSelected(item)}>Delete history</Button>}

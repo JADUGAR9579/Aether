@@ -63,7 +63,7 @@ irm https://raw.githubusercontent.com/Vedant-Git-dev/Aether/main/scripts/install
 
 | Connection | What you can do |
 | --- | --- |
-| Telegram and Discord | Chat, share files, and approve proposed actions |
+| Telegram and WhatsApp | Chat, share files, and approve proposed actions |
 | Gmail and Google Calendar | Find a time that works and draft a reply |
 | Google Drive and Docs | Find files and use documents as context for a draft |
 | GitHub | Look up repository details and open issues |
@@ -96,7 +96,7 @@ and [sandbox routing](docs/tools/workbench.md) for credentials and limits.
 
 Aether checks each action separately. Under the default rules, it can read your
 calendar right away. Before sending the email, it asks you to review the recipient
-and message in Telegram or Discord.
+and message in Telegram or WhatsApp.
 
 <p align="center">
   <a href="docs/assets/approval-flow.png"><img src="docs/assets/approval-flow.png" width="100%" alt="Allowed actions run. Denied actions stop. When asked, you can approve or deny. Expired requests stop. The audit log records each outcome."></a>

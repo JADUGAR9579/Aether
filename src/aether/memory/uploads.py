@@ -8,21 +8,88 @@ from dataclasses import dataclass
 
 from ..scope import current_scope, require_access, upload_scope, visible_event
 from .lexical import tokenize
-from .query import refers_back
 from .topics import Topic
 
 UPLOAD_KINDS = frozenset({"shared_doc", "shared_image", "shared_audio", "shared_video"})
 
 
-def _text(payload):
+def upload_token(cipher, source, kind, meta):
+    if source != "telegram" or kind not in UPLOAD_KINDS:
+        return None
+    if not meta.get("scope") or not meta.get("source_message"):
+        return None
+    return cipher.blind_token(
+        "upload.message", json.dumps([source, meta["scope"], meta["source_message"]])
+    )
+
+
+def _lines(value):
+    if isinstance(value, str):
+        return [value] if value else []
+    if not isinstance(value, list):
+        return []
+    lines = []
+    for item in value:
+        if isinstance(item, str):
+            lines.append(item)
+        elif isinstance(item, dict) and item.get("text"):
+            lines.append(
+                " ".join(str(item[k]) for k in ("timestamp", "speaker", "text") if k in item)
+            )
+    return lines
+
+
+def upload_text(payload):
+    """Both structured uploads and plain/legacy WhatsApp perception text."""
     parts = []
-    for key in ("text", "description", "text_visible", "transcript", "summary", "notable"):
-        value = payload.get(key)
-        if isinstance(value, list):
-            parts.extend(v for v in value if isinstance(v, str))
-        elif isinstance(value, str) and value:
-            parts.append(value)
-    return "\n".join(parts)[:20000]
+    for key in (
+        "text",
+        "description",
+        "people",
+        "text_visible",
+        "summary",
+        "notable",
+        "understand_note",
+        "transcribe_note",
+        "seen_note",
+        "speech_status",
+        "transcript",
+        "text_spoken",
+        "last_statements",
+    ):
+        lines = _lines(payload.get(key))
+        if lines and key in ("transcript", "text_spoken"):
+            parts.append("Spoken words:")
+        if lines and key == "text_visible":
+            parts.append("Visible text (not speech):")
+        parts.extend(lines)
+    text = "\n".join(parts)
+    return text if len(text) <= 20_000 else text[:14995] + " … " + text[-5000:]
+
+
+def media_excerpt(text, terms, limit):
+    """Retain the description, matching sections and final dialogue together."""
+    if len(text) <= limit:
+        return text
+    tail = limit // 3
+    head = _excerpt(text[:-tail], terms, limit - tail - 3, ())
+    return head + " … " + text[-tail:]
+
+
+def source_message(row):
+    return row.meta.get("source_message") or row.payload.get("source_message")
+
+
+def file_kind(row):
+    return row.kind.removeprefix("shared_").replace("doc", "document")
+
+
+def searchable(row):
+    data = row.payload
+    # A WhatsApp quote stores the request itself under caption. It isn't
+    # evidence of the file's subject; index the actual file caption instead.
+    caption = data.get("file_caption", data.get("caption", ""))
+    return " ".join((str(data.get("filename", "")), str(caption), upload_text(data)))
 
 
 def _prior_selection(text, terms, previous):
@@ -90,33 +157,7 @@ class FileContext:
     refs: tuple[str, ...] = ()
     evidence: tuple[str, ...] = ()
     focus: str = ""
-
-
-def transcript_files(rows, message):
-    """Follow delivered file references only inside this scoped transcript."""
-    questions = {
-        row["exchange"]: row["text"]
-        for row in rows
-        if row["direction"] == "in"
-        and row.get("exchange")
-        and row["exchange"] != message.message_id
-    }
-    if not questions:
-        return (), ()
-    last = next(reversed(questions))
-    links = {
-        row["exchange"]: row["file_refs"]
-        for row in rows
-        if row["direction"] == "out" and row.get("file_refs") and row.get("exchange") in questions
-    }
-    selected = message.reply_to_id or last
-    refs = (selected, *links.get(selected, ()))
-    previous = [
-        question
-        for key, question in questions.items()
-        if key in refs or set(links.get(key, ())).intersection(refs)
-    ]
-    return refs, previous
+    media_ids: frozenset[int] = frozenset()
 
 
 async def upload_context(store, message, *, prior_refs=(), missing=False):
@@ -124,100 +165,154 @@ async def upload_context(store, message, *, prior_refs=(), missing=False):
     return selected.prompt
 
 
-async def select_uploads(store, message, *, prior_refs=(), previous=(), missing=False):
-    """Recheck current access before following a reference from a prior turn."""
+async def available_uploads(store, message, *, refs=()):
+    """One bounded access-checked snapshot for topic matching and excerpt selection."""
     if not message.scope or message.scope != current_scope() or message.reply_file_context:
-        return FileContext()
+        return []
+    refs = {ref for ref in (*refs, message.reply_to_id) if ref}
+    return await scoped_uploads(store, message.memory_revision, refs=refs)
+
+
+async def scoped_uploads(store, memory_revision, *, refs=()):
     with upload_scope():
         await require_access()
         rows = await store.recent_uploads()
+        if refs and current_scope() and current_scope().surface == "telegram":
+            # Existing rows without a token remain eligible through the recent path.
+            by_id = {row.id: row for row in rows}
+            for row in await store.owner_uploads(refs):
+                by_id[row.id] = row
+            rows = list(by_id.values())
+        elif refs and current_scope() and current_scope().surface == "whatsapp":
+            # Revalidate the binding in PostgreSQL, including after a cold start.
+            rows = [r for r in rows if source_message(r) not in refs]
+            rows.extend(await store.whatsapp_uploads(refs))
         await require_access()
-        topic = Topic.for_turn(message.text)
-        terms = topic.terms
-        continuation = (
-            not terms
-            or refers_back(message.text)
-            or "this" in message.text.casefold().split()
-            or terms <= {"number", "nos", "detail", "id", "code", "value"}
+        return [
+            row
+            for row in rows
+            if visible_event(row)
+            and row.kind in UPLOAD_KINDS
+            and isinstance(row.payload, dict)
+            and row.meta.get("memory_revision") == memory_revision
+        ]
+
+
+def upload_matches(rows, terms):
+    """Expose only the current question's overlapping terms, never file contents."""
+    matches = {}
+    for row in rows:
+        if source := source_message(row):
+            matches.setdefault(source, set()).update(terms.intersection(tokenize(searchable(row))))
+    return matches
+
+
+async def select_uploads(store, message, *, prior_refs=(), previous=(), missing=False):
+    rows = await available_uploads(store, message, refs=prior_refs)
+    return select_excerpts(rows, message, prior_refs=prior_refs, previous=previous, missing=missing)
+
+
+def select_excerpts(rows, message, *, prior_refs=(), previous=(), missing=False, comparison=False):
+    topic = Topic.for_turn(message.text)
+    terms = topic.terms
+    names = {
+        term
+        for word in message.text.split()
+        if word[:1].isupper() or any(ch.isdigit() for ch in word)
+        for term in tokenize(word)
+        if len(term) >= 4
+    }
+    names.intersection_update(terms)
+    ranked = []
+    for row in rows:
+        payload = row.payload
+        source = source_message(row)
+        direct = bool(source and source in (message.message_id, message.reply_to_id))
+        active = bool(
+            source and (source in prior_refs or payload.get("request_message") in prior_refs)
         )
-        names = {
-            term
-            for word in message.text.split()
-            if word[:1].isupper() or any(ch.isdigit() for ch in word)
-            for term in tokenize(word)
-            if len(term) >= 4
-        }
-        names.intersection_update(terms)
-        ranked = []
-        for row in rows:
-            if (
-                not visible_event(row)
-                or row.kind not in UPLOAD_KINDS
-                or not isinstance(row.payload, dict)
-            ):
-                continue
-            if row.meta.get("memory_revision") != message.memory_revision:
-                continue
-            payload = row.payload
-            source = row.meta.get("source_message") or payload.get("source_message")
-            direct = bool(source and source in (message.message_id, message.reply_to_id))
-            active = bool(
-                source and (source in prior_refs or payload.get("request_message") in prior_refs)
-            )
-            if not direct and (
-                missing or message.attachments or (message.reply_to_id and not active)
-            ):
-                continue
-            text = _text(payload)
-            if missing and not text:
-                continue
-            name = str(payload.get("filename") or "file")[:255]
-            named = bool(
-                len(name) > 2
-                and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", message.text, re.I)
-            )
-            hits = topic.matches(text)
-            # One ordinary word cannot revive an unrelated document. A distinct
-            # name in a short question can still identify a row after restart.
-            if not (
-                direct
-                or named
-                or hits >= 2
-                or active
-                and (hits or continuation or message.reply_to_id)
-                or hits
-                and names.intersection(tokenize(text))
-            ):
-                continue
-            score = (bool(direct), named, bool(active), hits, row.occurred_at)
+        if not direct and (
+            missing or message.attachments or (not active and (message.reply_to_id or prior_refs))
+        ):
+            continue
+        text = upload_text(payload)
+        if missing and not text and not payload.get("media_id"):
+            continue
+        name = str(payload.get("filename") or "file")[:255]
+        named = bool(
+            len(name) > 2
+            and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", message.text, re.I)
+        )
+        body = searchable(row)
+        if not (direct or active or named) and not topic.relevance(body, kind=row.kind):
+            continue
+        hits = topic.matches(body)
+        kind = file_kind(row)
+        # A file type plus a subject is a stronger clue than an isolated noun.
+        typed = row.kind in topic.media and bool(topic.subject.intersection(tokenize(body)))
+        # One ordinary word cannot revive an unrelated document. A distinct
+        # name in a short question can still identify a row after restart.
+        if not (
+            direct
+            or active
+            or named
+            or typed
+            or hits >= 2
+            or hits
+            and names.intersection(tokenize(text))
+        ):
+            continue
+        score = (direct, named and not comparison, active, typed, hits, row.occurred_at)
+        focus = ""
+        if kind == "document":
             focus, prior = _prior_selection(text, terms, previous if active else ())
             excerpt = _excerpt(text, terms, 3200, prior)
-            ranked.append(
-                (
-                    score,
-                    source,
-                    excerpt,
-                    {
-                        "file": name,
-                        "channel": message.surface,
-                        "shared": row.occurred_at.date().isoformat(),
-                        **(
-                            {"latest row selection": focus}
-                            if focus
-                            else {"earlier question": str(payload.get("caption") or "")[:600]}
-                        ),
-                        "excerpt": excerpt or "No readable text available.",
-                    },
-                )
+        else:
+            excerpt = media_excerpt(text, terms, 3200)
+        ranked.append(
+            (
+                score,
+                source,
+                excerpt,
+                {
+                    "file": name,
+                    "type": "File type: " + kind,
+                    "format": payload.get("media_type", ""),
+                    "coverage": "saved excerpt" if excerpt else "contents unavailable",
+                    **({"media id": payload["media_id"]} if payload.get("media_id") else {}),
+                    "channel": message.surface,
+                    **(
+                        {"file caption": payload["file_caption"]}
+                        if payload.get("file_caption")
+                        else {}
+                    ),
+                    "shared": row.occurred_at.date().isoformat(),
+                    **(
+                        {"latest row selection": focus}
+                        if focus
+                        else {"earlier question": str(payload.get("caption") or "")[:600]}
+                    ),
+                    "excerpt": excerpt or "No readable text available.",
+                },
             )
+        )
     ranked.sort(key=lambda item: item[0], reverse=True)
     if not ranked:
         return FileContext()
     best = ranked[0][0]
-    chosen = [item for item in ranked if item[0][:3] == best[:3]][:2]
+    chosen = [
+        item
+        for item in ranked
+        if item[0][:3] == best[:3] and (comparison or not best[3] or item[0][3])
+    ][:2]
     return FileContext(
         json.dumps([entry for _, _, _, entry in chosen], ensure_ascii=False),
-        tuple(source for _, source, _, _ in chosen if source),
+        tuple(dict.fromkeys(source for _, source, _, _ in chosen if source)),
         tuple(text for _, _, text, _ in chosen if text),
         chosen[0][3].get("latest row selection", "") if len(chosen) == 1 else "",
+        media_ids=frozenset(
+            mid
+            for _, _, _, entry in chosen
+            if type(mid := entry.get("media id")) is int and mid > 0
+        ),
     )

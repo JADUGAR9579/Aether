@@ -64,10 +64,10 @@ async def test_the_same_name_upserts_instead_of_erroring() -> None:
 async def test_names_answers_names_only() -> None:
     _, store = _store()
     await store.set("TELEGRAM_BOT_TOKEN", "tg-secret")
-    await store.set("DISCORD_BOT_TOKEN", "dc-secret")
+    await store.set("TAVILY_API_KEY", "web-secret")
 
     names = await store.names()
-    assert names == {"TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN"}  # values never ride along
+    assert names == {"TELEGRAM_BOT_TOKEN", "TAVILY_API_KEY"}  # values never ride along
 
 
 async def test_a_swapped_blob_fails_to_masquerade() -> None:
@@ -76,7 +76,7 @@ async def test_a_swapped_blob_fails_to_masquerade() -> None:
     replayed under a different name."""
     pool, store = _store()
     await store.set("TELEGRAM_BOT_TOKEN", "tg-real")
-    await store.set("DISCORD_BOT_TOKEN", "dc-real")
-    pool.rows["TELEGRAM_BOT_TOKEN"]["value_enc"] = pool.rows["DISCORD_BOT_TOKEN"]["value_enc"]
+    await store.set("TAVILY_API_KEY", "web-real")
+    pool.rows["TELEGRAM_BOT_TOKEN"]["value_enc"] = pool.rows["TAVILY_API_KEY"]["value_enc"]
     with pytest.raises(CryptoError):
         await store.get("TELEGRAM_BOT_TOKEN")

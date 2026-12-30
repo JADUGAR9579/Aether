@@ -433,10 +433,9 @@ async def test_review_drift_blocks_dispatch(db, change):
     elif change == "actor":
         kit.loop._config.messaging.telegram.owner_id = 99
     elif change == "destination":
-        from fakes import FakeSurfaceConnector
+        from fakes import linked_whatsapp
 
-        kit.loop._config.messaging.discord.owner_id = 2
-        kit.loop._surfaces.add_connectors([FakeSurfaceConnector("discord")])
+        kit.loop._surfaces.add_connectors([linked_whatsapp()])
     elif change == "rule":
         kit.loop._policy = Policy([AuthzRule(tool_pattern=".*", decision="deny")])
     elif change == "expiry":

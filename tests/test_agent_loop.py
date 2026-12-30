@@ -3098,12 +3098,21 @@ async def test_apps_opens_the_walk_without_waking_the_model() -> None:
     assert kit.traces.created == []
 
 
+async def test_apps_whatsapp_uses_panel_pairing_not_a_token():
+    kit = LoopKit(FakeProvider([]))
+    kit.loop.submit_message(_msg("/apps add whatsapp"))
+    await kit.loop._tick()
+    assert "WhatsApp > Connect" in kit.connector.sent[0]
+    assert "QR code" in kit.connector.sent[0]
+    assert kit.loop._apps_walk is None
+    assert not kit.loop._config.messaging.whatsapp.enabled
+
+
 async def test_the_apps_status_is_honest_about_both_halves(tmp_path) -> None:
     provider = FakeProvider([])
     config = AppConfig(
         messaging=MessagingConfig(
             telegram=PlatformToggle(enabled=True),
-            discord=PlatformToggle(enabled=True),
         ),
         mcp_servers=[
             MCPServerConfig(name="mail", transport=TransportConfig(type="http", url="https://x")),
@@ -3114,7 +3123,7 @@ async def test_the_apps_status_is_honest_about_both_halves(tmp_path) -> None:
     )
     kit = LoopKit(provider, config=config)
     env_file = tmp_path / ".env"
-    env_file.write_text("TELEGRAM_BOT_TOKEN=yes\n")  # discord's token is still missing
+    env_file.write_text("TELEGRAM_BOT_TOKEN=yes\n")
     kit.loop._resolver = EnvResolver(env_file)
     host = FakeMcpHost(
         SimpleNamespace(name="mail", ready=True),
@@ -3130,7 +3139,6 @@ async def test_the_apps_status_is_honest_about_both_halves(tmp_path) -> None:
         (
             "your apps:\n"
             "· telegram — on\n"
-            "· discord — on — no token yet\n"
             "· mail — connected · 1 action\n"
             "· calendar — still connecting — I'll tell you the moment it's up\n"
             f"{_GATE_LINE}\n{_ADD_HINT}"

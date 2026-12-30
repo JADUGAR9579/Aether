@@ -62,8 +62,7 @@ def build_messaging_connectors(
     Anything half-configured logs why it's skipped — a personal agent boots
     with whatever it has and keeps the panel available.
 
-    `render_full` wires the "read the full text" button's renderer on the
-    surfaces that show that button — telegram and discord.
+    `render_full` wires Telegram's "read the full text" button.
     """
     built: list[MessagingConnector] = []
 
@@ -86,24 +85,6 @@ def build_messaging_connectors(
             log.warning(
                 "messaging.telegram is enabled but TELEGRAM_BOT_TOKEN is not set — skipping"
             )
-
-    if config.messaging.discord.enabled:
-        if settings.discord_bot_token:
-            from .discord import DiscordConnector
-
-            built.append(
-                DiscordConnector(
-                    token=settings.discord_bot_token,
-                    owner_id=config.messaging.discord.owner_id,
-                    approvals=approvals,
-                    on_decision=on_decision,
-                    on_inbound=on_inbound,
-                    on_task_decision=on_task_decision,
-                    render_full=render_full,
-                )
-            )
-        else:
-            log.warning("messaging.discord is enabled but DISCORD_BOT_TOKEN is not set — skipping")
 
     if config.messaging.whatsapp.enabled and whatsapp is not None:
         whatsapp.wire(approvals, on_decision, on_inbound, on_task_decision)

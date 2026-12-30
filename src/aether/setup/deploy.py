@@ -1,6 +1,6 @@
 """Hand the collected answers to the platform's deploy engine.
 
-The wizard is the only interactive step. When the user chooses "Deploy to
+The wizard handles prompts, including WhatsApp linking after deployment. When the user chooses "Deploy to
 Render", the engine that creates the service and the uptime monitor runs
 here, non-interactively, from the answers just written — so the user never
 runs a second script. A missing engine or a non-zero exit is reported

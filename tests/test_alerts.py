@@ -541,11 +541,18 @@ def _alert(alert_id: int = 1, **kwargs) -> Alert:
     )
 
 
-async def test_a_match_queues_one_candidate_and_tick_delivers_it_once() -> None:
+@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
+async def test_a_match_queues_one_candidate_and_tick_delivers_it_once(channel) -> None:
     store = FakeStore()
     store.rows = [_alert(1, title="Landlord", scope="mail")]
     notifications = FakeNotifications()
     engine, sent = _engine(store, notifications)
+
+    async def notify(text, **kwargs):
+        sent.append(text)
+        return {channel: "receipt"}
+
+    engine.attach_notify(notify)
     await engine.refresh()
 
     titles = await engine.evaluate_event(_mail())

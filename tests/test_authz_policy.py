@@ -16,7 +16,7 @@ def test_read_only_tools_are_allowed() -> None:
         "mail__list_unread",
         "calendar__get_events",
         "web__fetch_page",
-        "discord__find_messages",
+        "whatsapp__find_messages",
         "telegram__get_me",
         "gmail__search_emails",
         "notion__query_database",
@@ -131,7 +131,7 @@ def test_risky_tools_require_approval() -> None:
         "payments__pay_invoice",
         "calendar__create_event",
         "mail__book_flight",
-        "discord__post_message",
+        "whatsapp__post_message",
         "github__transfer_repo",
         "zoom__invite_user",
         "twitter__publish_tweet",
@@ -290,7 +290,7 @@ def test_set_config_security_paths_require_approval() -> None:
     policy = Policy([])
     for path in (
         "messaging.telegram.enabled",
-        "messaging.discord.enabled",
+        "messaging.whatsapp.enabled",
         "contacts.mode",
         "contacts.allowlist",
         "proactive.enabled",

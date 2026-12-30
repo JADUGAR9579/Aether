@@ -18,7 +18,6 @@ import pytest
 pytestmark = pytest.mark.e2e
 
 PAGES = [
-    "home",
     "activity",
     "tasks",
     "alerts",
@@ -368,18 +367,16 @@ def test_plain_renderings_against_the_fixture(page, live_server, token) -> None:
 
     # a pasted credential flips its badge; the value never reaches the page
     assert (
-        page.locator('[data-testid="settings-cred-set-DISCORD_BOT_TOKEN"]').inner_text()
+        page.locator('[data-testid="settings-cred-set-TAVILY_API_KEY"]').inner_text()
         == "not stored"
     )
-    page.fill('[data-testid="settings-cred-DISCORD_BOT_TOKEN"]', "discord-token-9")
-    page.click('[data-testid="settings-cred-save-DISCORD_BOT_TOKEN"]')
+    page.fill('[data-testid="settings-cred-TAVILY_API_KEY"]', "web-key-9")
+    page.click('[data-testid="settings-cred-save-TAVILY_API_KEY"]')
     page.wait_for_timeout(500)
-    assert (
-        page.locator('[data-testid="settings-cred-set-DISCORD_BOT_TOKEN"]').inner_text() == "stored"
-    )
+    assert page.locator('[data-testid="settings-cred-set-TAVILY_API_KEY"]').inner_text() == "stored"
     # write-only: cleared from the field, absent from body text
-    assert page.locator('[data-testid="settings-cred-DISCORD_BOT_TOKEN"]').input_value() == ""
-    assert "discord-token-9" not in page.locator("body").inner_text()
+    assert page.locator('[data-testid="settings-cred-TAVILY_API_KEY"]').input_value() == ""
+    assert "web-key-9" not in page.locator("body").inner_text()
 
     # the profile card: confirmed entries attributed plainly, pending ones
     # waiting for one yes — the same flip the chat confirmation makes
@@ -400,7 +397,7 @@ def test_plain_renderings_against_the_fixture(page, live_server, token) -> None:
     page.wait_for_timeout(500)
     text = page.locator("body").inner_text()
     # the dropdown offers only connected apps: Email is configured but not
-    # connected, and Discord is off
+    # connected, and WhatsApp is not linked
     assert page.locator('[data-testid="contact-app"] option').all_inner_texts() == ["Telegram"]
     # the selected app's own people plus the cross-app rule that counts
     # everywhere — a name over the platform and handle, and the "*" platform
@@ -898,31 +895,19 @@ def test_private_review_and_notice_controls(page, live_server, token):
     review.get_by_text("Review stopped and feedback removed.").wait_for()
 
 
-def test_saved_priorities_close_the_same_promise_as_memory(page, live_server, token):
+def test_activity_replaces_home(page, live_server, token):
+    page.add_init_script(f"localStorage.setItem('aether_token', '{token}')")
+    for url in (live_server, f"{live_server}/#/home"):
+        page.goto(url)
+        assert page.get_by_test_id("page-title").inner_text() == "Live Activity"
+        assert not page.locator('a[href="#/home"]').count()
+
+
+def test_tasks_manage_responsibilities_and_show_private_delivery(page, live_server, token):
     page.add_init_script(f"localStorage.setItem('aether_token', '{token}')")
     page.goto(f"{live_server}/#/tasks")
-    card = page.get_by_role("region", name="Saved priorities")
-    card.get_by_text("Send Sam the deck", exact=False).wait_for()
-    text = card.inner_text()
-    assert "Overdue since" in text
-    _scan(text, "saved priorities")
-    page.once("dialog", lambda dialog: dialog.accept())
-    card.get_by_role("button", name="Mark done").click()
-    card.get_by_text("No open priorities to show here.").wait_for()
-    card.get_by_role("link").click()
-    page.get_by_text("Claims and promises").wait_for()
-    assert page.get_by_test_id("memory-claim-commitment-2").count() == 0
-
-
-def test_home_reports_private_delivery_without_draft_text(page, live_server, token):
-    page.add_init_script(f"localStorage.setItem('aether_token', '{token}')")
-    page.goto(live_server)
-    page.get_by_text("Your day", exact=True).wait_for()
-    page.get_by_text("Prepared work delivered to all connected private chats.").wait_for()
-    assert "library" not in page.locator("body").inner_text()
-    _scan(page.locator("body").inner_text(), "Home with delivery")
-    page.get_by_role("button", name="Useful", exact=True).click()
-    page.get_by_text("No new work to review.", exact=False).wait_for()
+    page.get_by_text("Ongoing responsibilities", exact=True).wait_for()
+    assert not page.get_by_role("region", name="Saved priorities").count()
     page.get_by_role("button", name="Add responsibility").click()
     page.get_by_label("Responsibility 1").fill("Monitor the river crossing.")
     page.get_by_text("Private chats: Telegram, WhatsApp").wait_for()
@@ -936,7 +921,6 @@ def test_home_reports_private_delivery_without_draft_text(page, live_server, tok
     page.get_by_text("Responsibilities saved.").wait_for()
     page.reload()
     assert page.get_by_label("Public searches (optional)").first.input_value() == "river bulletin"
-    assert not page.get_by_role("combobox").count()
     assert page.get_by_label("Pause this responsibility").first.is_checked()
     assert (
         page.get_by_label("Public pages (optional)").first.input_value()
@@ -947,8 +931,60 @@ def test_home_reports_private_delivery_without_draft_text(page, live_server, tok
     page.on("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Clear responsibilities").click()
     page.get_by_text("Responsibilities cleared. Background mail checks are unchanged.").wait_for()
-    page.goto(f"{live_server}/#/tasks")
     page.get_by_text(
         "Prepared work delivered to all connected private chats.", exact=False
     ).first.wait_for()
     assert "library" not in page.locator("body").inner_text()
+    delivery = page.get_by_role("row").filter(has_text="Prepared work delivered")
+    useful = delivery.get_by_role("button", name="Useful", exact=True)
+    useful.click()
+    useful.wait_for(state="detached")
+
+
+def test_discussion_preview_is_editable_and_never_saves_on_open(page, live_server, token):
+    page.add_init_script(f"localStorage.setItem('aether_token', '{token}')")
+    changes = []
+
+    def work(route):
+        reply = route.fetch()
+        route.fulfill(response=reply, json={**reply.json(), "can_review_topics": True})
+
+    def submit(route):
+        if route.request.method != "POST":
+            return route.fallback()
+        changes.append(route.request.post_data_json)
+        route.fulfill(
+            status=409,
+            json={"detail": "Work or access changed. Refresh and review before trying again."},
+        )
+
+    page.route("**/api/work", work)
+    page.route("**/api/work/*", submit)
+    page.route(
+        "**/api/work/topics",
+        lambda route: route.fulfill(
+            json={
+                "choices": [
+                    {"plain": "Telegram", "text": "Arrange the meeting", "review": "a" * 64}
+                ],
+                "access_revision": 1,
+            }
+        ),
+    )
+    page.goto(f"{live_server}/#/tasks")
+    region = page.get_by_role("region", name="Ongoing work")
+    region.get_by_role("button", name="Start from a discussion").click()
+    region.get_by_role("button", name="Review as work").click()
+    assert region.get_by_label("Objective", exact=True).input_value() == "Arrange the meeting"
+    region.get_by_label("Title", exact=True).fill("Planning")
+    region.get_by_label("Objective", exact=True).fill("Choose a date")
+    assert not changes
+    _scan(region.inner_text(), "topic review")
+    region.get_by_role("button", name="Confirm change").click()
+    region.get_by_text("Work or access changed.", exact=False).wait_for()
+    assert (
+        len(changes) == 1
+        and changes[0]["objective"] == "Choose a date"
+        and changes[0]["topic_review"] == "a" * 64
+    )
+    assert "Arrange the meeting" not in region.inner_text()

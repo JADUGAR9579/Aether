@@ -140,7 +140,6 @@ Free-tier Groq models have low per-minute budgets; see [Models](../models/index.
 | Name | Purpose |
 | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot, from BotFather. |
-| `DISCORD_BOT_TOKEN` | Discord bot token. |
 
 Enable the surface in `config.yaml` as well. A token without the toggle, or the toggle
 without the token, logs why it was skipped and boots without it.
@@ -246,11 +245,26 @@ saved” before you send a message. The choices are installation-wide, apply
 immediately and survive restart. If another session changed them, refresh
 before trying again. If the store cannot be read, Aether stops processing
 new chat rather than assuming permission. The top-level deployment setting
-`continuity_ceiling` accepts only `"off"` in this build. It grants no permission
-and does not turn off the existing memory system.
+`continuity_ceiling` limits the **Ongoing work** choices available to the owner.
+On a new database the saved choice starts at this limit, **Delegation** by
+default. Set a lower limit before first startup to start there instead.
+Upgrades and restores keep existing choices, including **Off**. Raising the
+limit never raises a saved choice. To increase it manually, select each level
+in order and wait for “Memory choices saved”. Each includes the ones above it:
+
+| Ceiling | What the owner can enable |
+| --- | --- |
+| `"off"` | No new ongoing work. Regular memory, file questions and worker settings are separate. |
+| `local` | Saved objectives and versions in Tasks, chat-specific focus, and eligible temporary sources. |
+| `learning` | Eligible thread digests and suggested reusable methods for review. |
+| `handoff` | A reviewed, expiring reference to selected work in another private chat. |
+| `delegation` | Separately approved checks on a draft and optional private work notices. |
+
+The settings below apply independently. Private chat or pausing a required
+memory choice suspends ongoing work.
 
 - **Private chat** sends just your current text to the reasoning model on
-  Telegram or Discord. Commands are treated as text. There are no tools,
+  Telegram. Commands are treated as text. There are no tools,
   file analysis, profile updates, automatic history, answer traces or retries.
   The connector can still receive attachment bytes. Aether keeps receipt and
   deduplication information, including delivery status, not a copy of your
@@ -282,16 +296,18 @@ and does not turn off the existing memory system.
 
 Before upgrading, stop all instances, save an encrypted database backup and
 keep the matching current and previous keys separately. Record the application
-version and last applied migration. Start one compatible instance with
-`continuity_ceiling: "off"`. Startup applies forward migrations and checks
+version and last applied migration. Review the defaults below: to avoid new
+model calls or worker activity, explicitly set `memory.summaries`,
+`memory.query_rerank` and `proactive.enabled` to `false` before startup.
+Review overrides in Settings as well. Start one compatible instance.
+Startup applies forward migrations and checks
 saved choices. If interrupted, restart the same build; do not drop tables or
 reset the controls row. No migration assigns a chat to an old transcript,
 imports conversations or treats a previous memory edit as permission.
 
 The [support matrix](../concepts/architecture.md#continuity-controls-and-tested-limits)
-lists existing controls and offline-only capabilities. New choices are hidden
-while unavailable. In offline evaluation, Memory & Context offers one
-additional choice at a time. Lowering the deployment limit also lowers the
+lists controls and tested limits. Memory & Context offers one additional
+choice at a time, up to the configured ceiling. Lowering the deployment limit also lowers the
 saved choice at startup. Raising it again does not restore that permission.
 Changing the choice removes temporary sources and work notice settings,
 stops pending replies and invalidates old links and draft checks. Review any
@@ -322,7 +338,9 @@ in-flight action against its receipt before issuing a new request.
 | --- | --- | --- |
 | `query_pipeline` | `true` | The routed retrieval pipeline (route, lexical + structured + optional vector, fuse, gate, cite); `false` keeps the vector-only recall |
 | `enrichment` | `true` | Model classification at write time (urgency, deadlines, commitments, summary); the deterministic floor always runs. It also extracts candidate facts |
-| `summaries` | `false` | Opt-in model-written thread, daily and weekly summaries. At most 24 attempts per configured local day, including failed calls. Separate from proactive task limits |
+| `query_rerank` | `true` | With the query pipeline and a scoring model, send up to 30 eligible excerpts (480 characters each) for an extra review when scores are close or a match is uncertain, even for one result. The model can reject any or all. Invalid or late results keep the original filtered order. Restart after changing this setting. |
+| `rerank_margin` | `0.15` | Scores count as close when the gap between the top two is below this fraction of the best score. |
+| `summaries` | `true` | Model-written thread, daily and weekly summaries when a scoring model is available. At most 24 attempts per configured local day, including failed calls. Separate from proactive task limits |
 | `summary_thread_messages` | `10` | New messages before a thread summary refreshes |
 | `core_facts_chars` | `1500` | Character budget for the always-on facts block |
 | `hot_events` | `2000` | Resident event index size; lower it on a small host |
@@ -334,7 +352,8 @@ in-flight action against its receipt before issuing a new request.
 | `mmr_lambda` | `0.7` | Relevance versus diversity in selection (0.7 keeps relevance ahead) |
 | `w_recency` / `w_entity` / `w_urgency` / `w_salience` | `0.35` / `0.25` / `0.25` / `0.15` | Ranking signal weights, tuned by the golden set |
 | `half_life_mail_days` / `half_life_doc_days` | `3` / `30` | Recency decay half-lives by content type |
-| `relevance_floor` | `0.45` | Gate: a hit must reach this share of the pool's best fused score |
+| `relevance_floor` | `0.45` | Minimum share of the best subject match after independent relevance and source checks, before importance bonuses |
+| `relevance_vector_floor` | `0.7` | Minimum cosine similarity for a paraphrase with no shared subject words. Cannot override explicit source or identity constraints. |
 | `pack_token_budget` | `2500` | Prompt budget for packed memory |
 | `max_search_rounds` | `3` | How many times the model may call `memory_search` in one turn |
 | `default_timezone` | `Asia/Kolkata` | IANA time zone for the current time supplied to the model each turn, deadlines and relative dates. Use a name such as `America/New_York` for automatic daylight saving changes. Invalid names fall back to UTC. |
@@ -400,12 +419,12 @@ messaging:
   telegram:
     enabled: false
     owner_id: null
-  discord:
+  whatsapp:
     enabled: false
-    owner_id: null
+    # mode: dedicated  # or personal
 ```
 
-Enter your personal numeric ID in the setup wizard, in **Settings → Chat surfaces**,
+For Telegram, enter your personal numeric ID in the setup wizard, in **Settings → Chat surfaces**,
 or as the local `owner_id` shown above. Panel changes are encrypted in
 `config_overrides` and take effect on restart. Reset restores the local value.
 An unset ID disables chat for that app. Only explicitly listed contacts can
@@ -416,6 +435,11 @@ accepts `enabled` (a boolean) and `mode` (`personal` or `dedicated`). Link the a
 in Apps & Permissions to set both automatically. A missing mode or
 binding leaves the connector disconnected. Never put WhatsApp device keys,
 owner identities or tokens in settings.
+
+[Encrypted WhatsApp conversation search](../channels/index.md#whatsapp-owner-chat)
+uses the shared **Memory & Context** controls. With unrestricted memory, new
+owner text exchanges are saved automatically. A new link or memory access
+revision starts fresh. Pausing memory does not delete the archive.
 
 The same section accepts `pacing` (default `true`), `delay_min_seconds`
 (default `30`) and `delay_max_seconds` (default `300`). Both bounds are whole
@@ -432,7 +456,6 @@ skip the delay.
 | `allowlist` | `[]` | Cross-app entries: `{platform, handle}`. `platform: "*"` matches everywhere |
 | `gmail` | empty slice | `{mode, allowlist}`; Gmail's list also filters inbox reads |
 | `telegram` | empty slice | `{mode, allowlist}` |
-| `discord` | empty slice | `{mode, allowlist}` |
 | `whatsapp` | empty slice | Uses the same filtering settings as Telegram. With filtering off, every personal chat is in scope once linked. |
 
 An app's `mode: null` follows the section default. `platform: email` matches Gmail
@@ -469,30 +492,30 @@ import use a passphrase.
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `enabled` | `false` | The worker reads this live each cycle |
+| `enabled` | `true` | The worker reads this live each cycle. Explicit off settings and pauses still apply. |
 | `interval_minutes` | `30` | |
 | `max_tasks_per_day` | `3` | |
 | `max_tokens_per_day` | `100000` | |
 | `max_sandbox_minutes_per_day` | `20` | |
 | `notify_daily_cap` | `5` | Results delivered per day |
-| `skills` | `[followups, research, media, preparation]` | Unknown names are ignored |
+| `skills` | `[followups, research, media, preparation, draft_review]` | Draft review runs only on a separately reviewed plan, never by discovery. Unknown names are ignored |
 | `reminders_enabled` | `true` | Due reminders, then one overdue escalation (needs `memory.enrichment` to have extracted the commitment) |
 | `poll_jitter` | `0.15` | Share by which poll intervals are spread |
 
 #### Ongoing responsibilities and private drafts
 
 1. Connect a private owner chat and the apps you want Aether to read. Check
-   **Home → Ongoing responsibilities** for the list of private chats. There is no
+   **Tasks → Ongoing responsibilities** for the list of private chats. There is no
    separate draft destination: **every** ready, enabled, bound owner chat
-   (Telegram, Discord and WhatsApp) is a destination for new prepared work.
-   Disable any unwanted messaging surface before enabling Background work.
-2. Enable background work in Settings. If you maintain an explicit
-   `proactive.skills` list, include `preparation`. The default worker is off;
-   once enabled, Aether checks eligible incoming mail even with no ongoing
+   (Telegram and WhatsApp) is a destination for new prepared work.
+   Disable any unwanted messaging surface before connecting mail.
+2. Check Background work in Settings. If you maintain an explicit
+   `proactive.skills` list, include `preparation`. The worker is on by default
+   and checks eligible incoming mail even with no ongoing
    responsibilities. Relevant content goes to your configured model. Routine mail
    drafts stay private; decisions can reach your connected owner chats. Turn
    off Background work to stop these checks. Keep Aether running.
-3. On **Home**, choose **Add responsibility**, describe the outcome and
+3. On **Tasks**, choose **Add responsibility**, describe the outcome and
    choose the sources. For example: “Watch for changes to upcoming project
    reviews. Compare invitations with new requests and prepare a reply if I
    need to bring anything.” Save with **Save responsibilities**. Up to eight
@@ -523,7 +546,7 @@ import use a passphrase.
    can create a Gmail draft directly on your request. Background mail
    preparation alone does not write to Gmail.
 
-**Home** and **Tasks** show delivery status, not a draft library. A separate
+**Tasks** shows delivery status, not a draft library. A separate
 approval may show what you are being asked to change or send. **Useful** and
 **Dismiss** are feedback, not approvals to send. If delivery was partial,
 ask for the saved draft in an originally bound private chat. A replacement
@@ -536,8 +559,8 @@ reassessment is not an alarm. Use a reminder for a hard deadline.
 #### Waiting replies and promises
 
 Background work includes a generic nudge (with `followups` and memory
-enrichment) about an undated reply still shown
-in **Tasks → Saved priorities**. It checks after 09:00 in the memory time
+enrichment) about an undated reply still open
+in **Memory & Context**. It checks after 09:00 in the memory time
 zone on the second calendar day after the item was saved. It requires a
 connected source, respects quiet hours and shares the worker’s budgets.
 There is at most one such check-in per local day, not a message per item.
@@ -606,7 +629,7 @@ to the message catalog sentence. Off, every notification is the catalog sentence
 
 | Key | Default | Notes |
 | --- | --- | --- |
-| `storage_quota_mb` | `200` | Encrypted media in Postgres |
+| `storage_quota_mb` | `200` | Encrypted media in Postgres. Quota cleanup skips saved WhatsApp originals; free space in the panel if downloads pause. |
 | `image_provider` | `pollinations` | `pollinations`, `gemini`, or `none` |
 | `max_images_per_day` | `10` | |
 | `max_sandbox_jobs_per_day` | `20` | Frame extraction and video edits |

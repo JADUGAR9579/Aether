@@ -12,7 +12,14 @@ only after the agent has decided it is worth sending.
 from __future__ import annotations
 
 import pytest
-from fakes import FakeProvider, FakeSurfaceConnector, FakeTranscript, held_texts, triage_turn
+from fakes import (
+    FakeProvider,
+    FakeSurfaceConnector,
+    FakeTranscript,
+    held_texts,
+    linked_whatsapp,
+    triage_turn,
+)
 from test_agent_loop import LoopKit, _event, _msg
 
 from aether.config import AgentConfig, AppConfig
@@ -280,7 +287,7 @@ async def test_an_urgent_note_breaks_quiet_hours_immediately() -> None:
 async def test_private_reply_only_reaches_requesting_chat():
     kit = LoopKit(FakeProvider([Turn(text="private-marker")]))
     kit.connector.name = "telegram"
-    other = FakeSurfaceConnector("discord")
+    other = FakeSurfaceConnector("whatsapp")
     kit.loop._surfaces.connectors.append(other)
     kit.loop.submit_message(_msg("read my mail"))
     await kit.loop._tick()
@@ -329,7 +336,7 @@ async def test_only_the_exact_reviewed_capture_can_repeat():
 
 async def test_held_private_note_keeps_its_destination():
     kit = LoopKit(None, config=AppConfig(agent=AgentConfig(quiet_hours="00:00-23:59")))
-    other = FakeSurfaceConnector("discord")
+    other = FakeSurfaceConnector("whatsapp")
     kit.loop._surfaces.connectors.append(other)
     await kit.loop.note_to_user("private-marker", channel="telegram")
     kit.loop._quiet = None
@@ -340,7 +347,7 @@ async def test_held_private_note_keeps_its_destination():
 
 async def test_proactive_private_note_skips_unenrolled_destination():
     kit = LoopKit(FakeProvider([_notify("private-marker"), triage_turn("send")]))
-    other = FakeSurfaceConnector("discord")
+    other = FakeSurfaceConnector("whatsapp")
     kit.loop._surfaces.connectors.append(other)
     kit.events.events[1] = _event(1)
     await kit.loop._tick()
@@ -429,8 +436,7 @@ async def test_feed_replay_without_history_is_per_destination_and_allows_changed
     notes = ["Call at 4 [E110].", "The call starts at 4.", "Call at 4 [E117].", "Call at 5."]
     kit = LoopKit(FakeProvider([t for n in notes for t in (_notify(n), triage_turn("send"))]))
     await kit.loop._turn([], [_event(1)])
-    other = FakeSurfaceConnector("discord")
-    kit.loop._config.messaging.discord.owner_id = 1
+    other = linked_whatsapp()
     kit.loop._surfaces.connectors.append(other)
     await kit.loop._turn([], [_event(2)])
     assert kit.connector.sent == ["Call at 4."]

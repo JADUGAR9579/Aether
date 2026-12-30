@@ -110,7 +110,7 @@ class InboundMessage:
     with the exact inbound that started it.
     """
 
-    surface: str  # "telegram" | "discord" | "whatsapp"
+    surface: str  # "telegram" | "whatsapp"
     handle: str
     text: str
     chat_ref: str  # opaque, surface-specific reply target
@@ -128,8 +128,16 @@ class InboundMessage:
     # A quoted file belongs to the previous message, not to this upload.
     reply_file: Attachment | None = field(default=None, repr=False)
     reply_file_context: str = field(default="", repr=False)
+    reply_unread: bool = False
+    reply_media_ids: frozenset[int] = field(default=frozenset(), repr=False)
     unavailable: Literal["", "message", "file"] = ""
     sent_at: datetime | None = None
+    load_files: Callable[[], Awaitable[list[Attachment]]] | None = field(
+        default=None, repr=False, compare=False
+    )
+    preview_only: bool = False
+    file_caption: str = ""
+    original_unsaved: bool = False
 
 
 InboundHandler = Callable[[InboundMessage], Awaitable[None]]

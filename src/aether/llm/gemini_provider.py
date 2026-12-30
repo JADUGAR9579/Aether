@@ -196,9 +196,12 @@ def turn_from_gemini(response: Any, *, scope: tuple | None = None) -> Turn:
     for i, part in enumerate(parts):
         function_call = getattr(part, "function_call", None)
         if function_call is not None:
+            # Gemini can pad a function name with spaces. Keep the original
+            # signed part intact for replay; normal validation still applies.
+            name = getattr(function_call, "name", None)
             call = ToolCall.from_wire(
                 getattr(function_call, "id", None),
-                getattr(function_call, "name", None),
+                name.strip(" ") if isinstance(name, str) else name,
                 getattr(function_call, "args", None),
                 i,
             )
@@ -248,9 +251,11 @@ def _count(meta: Any, name: str) -> int:
         return 0
 
 
-def _retry_delay_seconds(exc: Exception) -> float | None:
-    """Pull the server's suggested delay out of a 429; None = not retryable."""
+def _retry_delay_seconds(exc: Exception, attempt: int) -> float | None:
+    """Retry a temporary outage once; respect quota delays on 429s."""
     status = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    if status == 503 and attempt == 0:
+        return 1.0
     if status != 429:
         return None
     match = re.search(r"retry in ([\d.]+)s", str(exc), re.IGNORECASE)
@@ -326,7 +331,7 @@ class GeminiProvider(ToolAdapter):
                 return projection.decode(turn_from_gemini(response, scope=scope))
             except Exception as exc:
                 last_exc = exc
-                delay = _retry_delay_seconds(exc)
+                delay = _retry_delay_seconds(exc, attempt)
                 if delay is None or attempt == 2:
                     break
                 await asyncio.sleep(delay)

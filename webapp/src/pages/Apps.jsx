@@ -14,12 +14,10 @@ import { assetUrl, ASSET_V } from "../lib/assets.js";
 
 const CONNECTOR_META = {
   telegram: { imgSrc: assetUrl(`icon-telegram.png?v=${ASSET_V}`), subtitle: "Bot API", permission: "Read, reply, monitor" },
-  discord: { imgSrc: assetUrl(`icon-discord.png?v=${ASSET_V}`), subtitle: "Gateway", permission: "Read selected servers" },
 };
 
 const CATALOG_ICONS = {
   telegram: { imgSrc: assetUrl(`icon-telegram.png?v=${ASSET_V}`) },
-  discord: { imgSrc: assetUrl(`icon-discord.png?v=${ASSET_V}`) },
 };
 
 // an MCP server's display face — by the name its config entry carries
@@ -441,7 +439,7 @@ export default function AppsPage() {
     });
   });
   const connectedSurfaces = new Set(data.connectors.filter((c) => c.enabled).map((c) => c.name));
-  const addable = (data.catalog || []).filter((r) => !connectedSurfaces.has(r.key));
+  const addable = (data.catalog || []).filter((r) => r.key !== "whatsapp" && !connectedSurfaces.has(r.key));
 
   return (
     <div>
@@ -455,9 +453,8 @@ export default function AppsPage() {
         </span>
       </SectionLabel>
       <div className="mb-7 grid items-start gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {cards.filter(c => c.key === "c-telegram").map(renderChannel)}
+        {cards.map(renderChannel)}
         <WhatsApp onReady={setWhatsappReady} />
-        {cards.filter(c => c.key !== "c-telegram").map(renderChannel)}
       </div>
 
       <SectionLabel className="mb-2">
@@ -503,13 +500,13 @@ export default function AppsPage() {
         )}
       </div>
 
+      {addable.length > 0 && <>
       <SectionLabel className="mb-2">
         Available chat surfaces
         <span className="ml-2 font-normal normal-case text-ink-3">
-          Turn one on from chat — run /apps there and the walk takes the tokens
+          Run /apps add telegram in chat or add the bot token in Settings.
         </span>
       </SectionLabel>
-      {addable.length ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {addable.map((r) => (
             <AvailableCard
@@ -521,9 +518,7 @@ export default function AppsPage() {
             />
           ))}
         </div>
-      ) : (
-        <Card><EmptyState title="Every chat surface is on." /></Card>
-      )}
+      </>}
     </div>
   );
 }

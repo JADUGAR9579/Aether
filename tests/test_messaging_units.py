@@ -8,13 +8,11 @@ the MessagingConnector base class.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-import discord
 import pytest
 from fakes import FakeApprovals, FakeSurfaceConnector
 from telegram import Chat, Message, Update
@@ -23,13 +21,9 @@ from telegram.error import Conflict, NetworkError
 from aether.agent.loop import SurfaceFanout
 from aether.agent.tools import describe_full
 from aether.authz.approvals import APPROVED, DENIED
-from aether.config import AppConfig, MessagingConfig, PlatformToggle, Settings
+from aether.config import AppConfig, Settings
 from aether.connectors import build_messaging_connectors
 from aether.connectors.base import InboundMessage, MessagingConnector, split_message
-from aether.connectors.discord import (
-    MESSAGE_CAP_CHARS as DISCORD_MESSAGE_CAP_CHARS,
-)
-from aether.connectors.discord import ApprovalView, DiscordConnector
 from aether.connectors.telegram import (
     CAPTION_CAP_CHARS,
     SEND_ATTEMPTS,
@@ -91,46 +85,29 @@ def _settings(**kwargs) -> Settings:
     return Settings.without_env_file(**kwargs)
 
 
-def _config(telegram=False, discord_=False) -> AppConfig:
-    return AppConfig(
-        messaging=MessagingConfig(
-            telegram=PlatformToggle(enabled=telegram),
-            discord=PlatformToggle(enabled=discord_),
-        )
-    )
-
-
 def test_factory_skips_half_configured_surfaces() -> None:
-    settings = _settings(telegram_bot_token="tg-token")  # discord token missing
-    built = build_messaging_connectors(settings, _config(telegram=True, discord_=True))
-    assert [c.name for c in built] == ["telegram"]
+    config = AppConfig()
+    config.messaging.telegram.enabled = config.messaging.whatsapp.enabled = True
+    assert not build_messaging_connectors(_settings(telegram_bot_token=""), config)
 
 
 def test_factory_builds_each_surface_when_fully_configured() -> None:
-    settings = _settings(
-        telegram_bot_token="tg",
-        discord_bot_token="dc",
+    from unittest.mock import Mock
+
+    config = AppConfig()
+    config.messaging.telegram.enabled = config.messaging.whatsapp.enabled = True
+    whatsapp = Mock()
+    whatsapp.name = "whatsapp"
+    built = build_messaging_connectors(
+        _settings(telegram_bot_token="tg"), config, whatsapp=whatsapp, render_full=describe_full
     )
-    built = build_messaging_connectors(settings, _config(telegram=True, discord_=True))
-    assert [c.name for c in built] == ["telegram", "discord"]
+    assert [c.name for c in built] == ["telegram", "whatsapp"]
+    assert built[0]._render_full is describe_full
+    whatsapp.wire.assert_called_once()
 
 
 def test_factory_with_everything_off_builds_nothing() -> None:
-    settings = _settings(telegram_bot_token="tg")
-    assert build_messaging_connectors(settings, _config()) == []
-
-
-def test_factory_wires_the_full_text_reader_where_it_belongs() -> None:
-    settings = _settings(
-        telegram_bot_token="tg",
-        discord_bot_token="dc",
-    )
-    built = build_messaging_connectors(
-        settings, _config(telegram=True, discord_=True), render_full=describe_full
-    )
-    by_name = {connector.name: connector for connector in built}
-    assert by_name["telegram"]._render_full is describe_full
-    assert by_name["discord"]._render_full is describe_full
+    assert build_messaging_connectors(_settings(telegram_bot_token="tg"), AppConfig()) == []
 
 
 def test_split_message_breaks_on_lines_and_loses_nothing() -> None:
@@ -869,352 +846,6 @@ async def test_telegram_disabled_never_builds_an_app() -> None:
 
 
 # ---------------------------------------------------------------------------
-# discord (fake Bot)
-# ---------------------------------------------------------------------------
-
-
-class FakeDiscordChannel:
-    def __init__(self, channel_type) -> None:
-        self.type = channel_type
-        self.id = 555
-        self.sent: list[dict] = []
-
-    async def send(self, content=None, view=None, file=None) -> SimpleNamespace:
-        self.sent.append({"content": content, "view": view, "file": file})
-        # the way discord answers a send — the id that links a why? back
-        return SimpleNamespace(id=100 + len(self.sent))
-
-
-class FakeDiscordUser:
-    def __init__(self, name: str, bot: bool = False) -> None:
-        self.name = name
-        self.bot = bot
-        self.id = 99
-
-
-def _dc_message(text: str, *, dm: bool = True, bot: bool = False, reply_to=None):
-    channel_type = discord.ChannelType.private if dm else discord.ChannelType.text
-    return SimpleNamespace(
-        id=22,
-        author=FakeDiscordUser("vedant", bot=bot),
-        channel=FakeDiscordChannel(channel_type),
-        content=text,
-        reference=reply_to,
-    )
-
-
-async def _started_discord(
-    approvals=None, decisions=None, inbound=None, task_decisions=None, render_full=None
-):
-    bot = SimpleNamespace(
-        events={},
-        started_with=None,
-        closed=False,
-    )
-
-    async def start(token: str) -> None:
-        bot.started_with = token
-
-    async def close() -> None:
-        bot.closed = True
-
-    bot.start = start
-    bot.close = close
-
-    def event(coro) -> None:
-        bot.events[coro.__name__] = coro
-
-    bot.event = event
-
-    connector = DiscordConnector(
-        token="dc-token",
-        owner_id=99,
-        approvals=approvals,
-        on_decision=decisions,
-        on_inbound=inbound,
-        on_task_decision=task_decisions,
-        render_full=render_full,
-        bot_factory=lambda: bot,
-    )
-    await connector.start()
-    await asyncio.sleep(0)  # let the gateway task run to completion
-    assert bot.started_with == "dc-token"
-    return connector, bot
-
-
-async def test_discord_registers_on_message_and_rejects_non_dms() -> None:
-    received: list[InboundMessage] = []
-
-    async def inbound(message: InboundMessage) -> None:
-        received.append(message)
-
-    connector, bot = await _started_discord(inbound=inbound)
-    assert "on_message" in bot.events
-
-    await connector.on_message(_dc_message("ping"))
-    assert received == [
-        InboundMessage(
-            surface="discord",
-            handle="vedant",
-            text="ping",
-            chat_ref="555",
-            actor_id=99,
-            message_id="22",
-        )
-    ]
-    # channel chatter, other bots, and empty messages are ignored
-    await connector.on_message(_dc_message("noise", dm=False))
-    await connector.on_message(_dc_message("beep", bot=True))
-    await connector.on_message(_dc_message(""))
-    assert len(received) == 1
-
-
-async def test_discord_a_reply_carries_what_it_answers_and_sends_answer_with_ids() -> None:
-    received: list[InboundMessage] = []
-
-    async def inbound(message: InboundMessage) -> None:
-        received.append(message)
-
-    connector, bot = await _started_discord(inbound=inbound)
-    await connector.on_message(_dc_message("why?", reply_to=SimpleNamespace(message_id=77)))
-    assert received[-1].reply_to_id == "77"
-    assert received[-1].reply_to_text == ""  # the answered text would cost an extra fetch
-
-    ref = await connector.send_to_user("the deploy finished")
-    assert ref == "101"
-
-
-async def test_discord_approval_view_buttons_decide() -> None:
-    approvals = FakeApprovals()
-    decisions: list[tuple[int, str]] = []
-
-    async def on_decision(approval_id: int, decision: str) -> None:
-        decisions.append((approval_id, decision))
-
-    connector, _ = await _started_discord(approvals=approvals, decisions=on_decision)
-
-    # an inbound DM establishes the reply channel; before that there is nowhere to send
-    await connector.on_message(_dc_message("hi"))
-    await connector.present_approval(3, "dm a meme")
-    channel = connector._channel
-    view = channel.sent[-1]["view"]
-    assert isinstance(view, ApprovalView)
-    assert len(view.children) == 2
-
-    edits: list[dict] = []
-
-    async def edit_message(content=None, view=None) -> None:
-        edits.append({"content": content, "view": view})
-
-    interaction = SimpleNamespace(
-        user=SimpleNamespace(id=99),
-        channel_id=555,
-        message=SimpleNamespace(id=101),
-        response=SimpleNamespace(edit_message=edit_message),
-    )
-    await view._finish(interaction, DENIED)
-    assert approvals.calls == [(3, DENIED)]
-    assert decisions == [(3, DENIED)]
-    assert all(child.disabled for child in view.children)
-    # the question text stays (no content override) — the tap only retires
-    # the buttons; the outcome message is the acknowledgment
-    assert edits == [{"content": None, "view": view}]
-
-
-async def test_discord_approval_view_gives_feedback_on_a_stale_or_expired_tap() -> None:
-    approvals = FakeApprovals()
-    connector, _ = await _started_discord(approvals=approvals)
-    await connector.on_message(_dc_message("hi"))
-
-    parked = await approvals.create(tool_name="mail__send_message", params={"to": "a@b.c"})
-    await connector.present_approval(parked.id, "send it?")
-    view = connector._channel.sent[-1]["view"]
-
-    edits: list[dict] = []
-
-    async def edit_message(content=None, view=None) -> None:
-        edits.append({"content": content, "view": view})
-
-    interaction = SimpleNamespace(
-        user=SimpleNamespace(id=99),
-        channel_id=555,
-        message=SimpleNamespace(id=101),
-        response=SimpleNamespace(edit_message=edit_message),
-    )
-    await view._finish(interaction, APPROVED)
-    assert edits[-1]["content"] is None  # fresh decision — no extra note
-
-    # a double tap on the same (now-decided) approval gets a note, not silence
-    await view._finish(interaction, APPROVED)
-    assert edits[-1]["content"] == "that request was already decided."
-
-    # a fresh approval whose TTL already passed reads as expired, not "decided"
-    expired = await approvals.create(tool_name="mail__send_message", params={"to": "b@c.d"})
-    expired.expires_at = datetime.now(UTC) - timedelta(seconds=1)
-    await connector.present_approval(expired.id, "send it?")
-    expired_view = connector._channel.sent[-1]["view"]
-    interaction.message.id = 102
-    await expired_view._finish(interaction, APPROVED)
-    assert edits[-1]["content"] == "that approval has expired."
-
-
-class FakeInteraction:
-    """A tapped button's interaction: the first message goes out through
-    the response, anything after it through the followup — the shapes the
-    read button sends the full text with."""
-
-    def __init__(self) -> None:
-        self.user = SimpleNamespace(id=99)
-        self.message = SimpleNamespace(id=101)
-        self.channel_id = 555
-        self.sent: list[str | None] = []
-
-        async def send_message(content=None, **kwargs) -> None:
-            self.sent.append(content)
-
-        async def followup_send(content=None, **kwargs) -> None:
-            self.sent.append(content)
-
-        self.response = SimpleNamespace(send_message=send_message)
-        self.followup = SimpleNamespace(send=followup_send)
-
-
-async def test_discord_the_read_button_sends_the_whole_ask() -> None:
-    """The preview in the question hints; the full text is one tap away,
-    as its own message — and a read never retires the decision buttons."""
-    approvals = FakeApprovals()
-    connector, _ = await _started_discord(approvals=approvals, render_full=describe_full)
-    await connector.on_message(_dc_message("hi"))
-    parked = await approvals.create(
-        tool_name="mail__send_message",
-        params={"to": "a@b.c", "body": "the whole message body"},
-        note="reaches an external system",
-    )
-    await connector.present_approval(parked.id, "send it?")
-    view = connector._channel.sent[-1]["view"]
-    assert isinstance(view, ApprovalView)
-    assert len(view.children) == 3
-    read_button = view.children[-1]
-    assert read_button.label == "Read the full text"
-
-    interaction = FakeInteraction()
-    await read_button.callback(interaction)
-
-    assert len(interaction.sent) == 1  # a short ask fits one message
-    # the complete ask in the same shape as the question — every field
-    # once, and no gate reason riding along
-    assert interaction.sent[0] == "Send the email?\n\nTo: a@b.c\nBody: the whole message body"
-    # reading never disables anything — Approve and Deny stay one tap away
-    assert all(not getattr(child, "disabled", False) for child in view.children)
-
-
-async def test_discord_a_long_full_text_arrives_in_whole_messages() -> None:
-    approvals = FakeApprovals()
-    connector, _ = await _started_discord(approvals=approvals, render_full=describe_full)
-    await connector.on_message(_dc_message("hi"))
-    lines = [f"line {i:02d} " + "y" * 110 for i in range(40)]
-    parked = await approvals.create(
-        tool_name="mail__send_message", params={"to": "a@b.c", "body": "\n".join(lines)}
-    )
-    await connector.present_approval(parked.id, "send it?")
-    view = connector._channel.sent[-1]["view"]
-    read_button = view.children[-1]
-
-    interaction = FakeInteraction()
-    await read_button.callback(interaction)
-
-    assert len(interaction.sent) > 1  # Discord's cap needed more than one
-    assert all(len(text) <= DISCORD_MESSAGE_CAP_CHARS for text in interaction.sent)
-    carried = "\n".join(interaction.sent)
-    assert all(line in carried for line in lines)  # every line arrived
-
-
-async def test_discord_a_stale_read_gets_a_note_not_silence() -> None:
-    approvals = FakeApprovals()
-    connector, _ = await _started_discord(approvals=approvals, render_full=describe_full)
-    await connector.on_message(_dc_message("hi"))
-    await connector.present_approval(999, "send it?")  # no such row anywhere
-    view = connector._channel.sent[-1]["view"]
-    read_button = view.children[-1]
-
-    interaction = FakeInteraction()
-    await read_button.callback(interaction)
-
-    assert interaction.sent == ["that request could not be found."]
-
-
-async def test_discord_disabled_never_builds_a_bot() -> None:
-    def factory():
-        raise AssertionError("must not be called")
-
-    connector = DiscordConnector(token="t", enabled=False, bot_factory=factory)
-    await connector.start()
-    await connector.stop()
-
-
-async def test_discord_a_results_view_builds_only_the_offered_verdicts() -> None:
-    verdicts: list[tuple[int, str]] = []
-
-    async def on_task_decision(task_id: int, verb: str) -> str | None:
-        verdicts.append((task_id, verb))
-        return None
-
-    connector, _ = await _started_discord(task_decisions=on_task_decision)
-    await connector.on_message(_dc_message("hi"))  # establish the reply channel
-    await connector.present_result(5, "the digest, in plain words", ("approve", "discard"))
-    channel = connector._channel
-    sent = channel.sent[-1]
-    assert sent["content"] == "the digest, in plain words"
-    view = sent["view"]
-    assert [child.label for child in view.children] == ["Approve", "Discard"]
-
-    # a fresh tap retires the buttons and needs no note — the outcome
-    # message from the carried-out action is the acknowledgment
-    edits: list[dict] = []
-
-    async def edit_message(content=None, view=None) -> None:
-        edits.append({"content": content, "view": view})
-
-    interaction = SimpleNamespace(
-        user=SimpleNamespace(id=99),
-        channel_id=555,
-        message=SimpleNamespace(id=101),
-        response=SimpleNamespace(edit_message=edit_message),
-    )
-    pressed = view.children[0].callback
-    await pressed(interaction)
-    assert verdicts == [(5, "approve")]
-    assert all(child.disabled for child in view.children)
-    assert edits == [{"content": None, "view": view}]
-
-
-async def test_discord_a_stale_verdict_tap_gets_a_note_not_silence() -> None:
-    async def on_task_decision(task_id: int, verb: str) -> str | None:
-        return "that task was already decided."
-
-    connector, _ = await _started_discord(task_decisions=on_task_decision)
-    await connector.on_message(_dc_message("hi"))
-    await connector.present_result(6, "the digest", ("discard",))
-    view = connector._channel.sent[-1]["view"]
-    assert [child.label for child in view.children] == ["Discard"]
-
-    edits: list[dict] = []
-
-    async def edit_message(content=None, view=None) -> None:
-        edits.append({"content": content, "view": view})
-
-    await view.children[0].callback(
-        SimpleNamespace(
-            user=SimpleNamespace(id=99),
-            channel_id=555,
-            message=SimpleNamespace(id=101),
-            response=SimpleNamespace(edit_message=edit_message),
-        )
-    )
-    assert edits == [{"content": "that task was already decided.", "view": view}]
-
-
-# ---------------------------------------------------------------------------
 # shared files: photos and documents reach the agent (all platforms, fakes)
 # ---------------------------------------------------------------------------
 
@@ -1501,108 +1132,6 @@ async def test_the_typing_indicator_fires_only_where_a_chat_is_known() -> None:
     await connector.show_typing()  # cosmetic: a failure never raises
 
 
-class FakeDiscordAttachment:
-    def __init__(self, filename: str, content_type: str, size: int, payload) -> None:
-        self.filename = filename
-        self.content_type = content_type
-        self.size = size
-        self._payload = payload
-
-    async def read(self):
-        if isinstance(self._payload, Exception):
-            raise self._payload
-        return self._payload
-
-
-def _dc_file_message(attachments: list, *, content: str = "", dm: bool = True):
-    channel_type = discord.ChannelType.private if dm else discord.ChannelType.text
-    return SimpleNamespace(
-        id=22,
-        author=FakeDiscordUser("vedant", bot=False),
-        channel=FakeDiscordChannel(channel_type),
-        content=content,
-        reference=None,
-        attachments=attachments,
-    )
-
-
-async def test_discord_an_attachment_only_dm_flows() -> None:
-    received: list[InboundMessage] = []
-
-    async def inbound(message: InboundMessage) -> None:
-        received.append(message)
-
-    connector, _ = await _started_discord(inbound=inbound)
-    png = FakeDiscordAttachment("cat.png", "image/png", 4, b"png-bytes")
-    await connector.on_message(_dc_file_message([png]))
-    assert received == [
-        InboundMessage(
-            surface="discord",
-            handle="vedant",
-            text="",
-            chat_ref="555",
-            actor_id=99,
-            message_id="22",
-            attachments=(Attachment("image", "cat.png", "image/png", b"png-bytes"),),
-        )
-    ]
-
-
-async def test_discord_attachment_woes_skip_not_die() -> None:
-    received: list[InboundMessage] = []
-
-    async def inbound(message: InboundMessage) -> None:
-        received.append(message)
-
-    connector, _ = await _started_discord(inbound=inbound)
-    # a missing content type classifies from the filename
-    mystery = FakeDiscordAttachment("photo.jpg", "", 3, b"jpg")
-    # a failed read is skipped
-    dead = FakeDiscordAttachment("lost.pdf", "application/pdf", 3, RuntimeError("gone"))
-    # over the cap is skipped before downloading
-    huge = FakeDiscordAttachment("huge.png", "image/png", MAX_ATTACHMENT_BYTES + 1, b"")
-    await connector.on_message(_dc_file_message([mystery, dead, huge], content="see this?"))
-    assert received[-1].text == "see this?"
-    assert received[-1].attachments == (Attachment("image", "photo.jpg", "", b"jpg"),)
-
-
-async def test_discord_missing_or_lying_size_metadata_does_not_bypass_the_cap(monkeypatch) -> None:
-    """Discord's API normally requires `size`, but nothing stops a test
-    double — or a future API quirk — from omitting or undercounting it; the
-    actual downloaded bytes are what gets checked regardless."""
-    monkeypatch.setattr("aether.connectors.discord.MAX_ATTACHMENT_BYTES", 10)
-    received: list[InboundMessage] = []
-
-    async def inbound(message: InboundMessage) -> None:
-        received.append(message)
-
-    connector, _ = await _started_discord(inbound=inbound)
-    oversized = b"x" * 11
-
-    for size in (None, 0, 5):  # missing, zero, and an undercounted report
-        att = FakeDiscordAttachment("big.bin", "application/octet-stream", size, oversized)
-        await connector.on_message(_dc_file_message([att], content="x"))
-        assert received[-1].attachments == (), f"size={size} must not bypass the cap"
-
-
-async def test_discord_download_cap_is_exact_at_the_boundary(monkeypatch) -> None:
-    monkeypatch.setattr("aether.connectors.discord.MAX_ATTACHMENT_BYTES", 10)
-    received: list[InboundMessage] = []
-
-    async def inbound(message: InboundMessage) -> None:
-        received.append(message)
-
-    connector, _ = await _started_discord(inbound=inbound)
-
-    at_cap = FakeDiscordAttachment("f", "application/octet-stream", 10, b"x" * 10)
-    await connector.on_message(_dc_file_message([at_cap], content="x"))
-    assert len(received[-1].attachments) == 1
-
-    over_cap = FakeDiscordAttachment("f", "application/octet-stream", 11, b"x" * 11)
-    await connector.on_message(_dc_file_message([over_cap], content="x"))
-    assert received[-1].attachments == ()
-
-
 # ---------------------------------------------------------------------------
 # media out — the attachment-capable send paths (Build F)
 # ---------------------------------------------------------------------------
@@ -1697,44 +1226,6 @@ async def test_telegram_a_text_too_long_for_a_caption_follows_as_its_own_message
     # stays on the message the user reads
     assert app.bot.sent[-1]["text"] == long_text
     assert app.bot.sent[-1]["reply_markup"] is None
-
-
-async def test_discord_an_attachment_sends_as_a_fresh_file() -> None:
-    connector, bot = await _started_discord()
-    await connector.on_message(_dc_message("hi"))
-
-    ref = await connector.send_to_user("here is the chart", attachment=_image_attachment())
-
-    sent = connector._channel.sent[-1]
-    file = sent["file"]
-    assert isinstance(file, discord.File)
-    assert file.filename == "chart.png"
-    assert file.fp.read() == _PNG
-    assert sent["view"] is None
-    assert ref == "101"
-
-
-async def test_discord_an_approval_keeps_its_view_with_the_file() -> None:
-    connector, bot = await _started_discord()
-    await connector.on_message(_dc_message("hi"))
-
-    await connector.present_approval(7, "send the chart?", attachment=_image_attachment())
-
-    sent = connector._channel.sent[-1]
-    assert isinstance(sent["file"], discord.File)
-    assert isinstance(sent["view"], ApprovalView)
-
-
-async def test_discord_an_upload_over_the_cap_is_refused_honestly(monkeypatch) -> None:
-    monkeypatch.setattr("aether.connectors.discord.UPLOAD_CAP_BYTES", 8)
-    connector, bot = await _started_discord()
-    await connector.on_message(_dc_message("hi"))
-
-    assert await connector.send_to_user("here it is", attachment=_image_attachment()) is None
-
-    sent = connector._channel.sent[-1]
-    assert sent["file"] is None
-    assert sent["content"] == "here it is\n\n(the file is too big for Discord and was not sent)"
 
 
 # ---------------------------------------------------------------------------
@@ -1864,53 +1355,13 @@ async def test_telegram_rejects_swapped_or_unbound_cards():
     assert connector._chat_ref == "42"
 
 
-async def test_discord_native_identity_and_interaction_binding():
-    from unittest.mock import AsyncMock
-
-    incoming = AsyncMock()
-    connector, _ = await _started_discord(inbound=incoming)
-    msg = _dc_message("hello")
-    msg.id = 321
-    await connector.on_message(msg)
-    message = incoming.await_args.args[0]
-    assert (message.chat_ref, message.message_id) == ("555", "321")
-    await connector.present_approval(1, "send?")
-    view = msg.channel.sent[-1]["view"]
-    for actor, channel, card in [(7, 555, 101), (99, 554, 101), (99, 555, 102), (99, 555, 101)]:
-        interaction = SimpleNamespace(
-            user=SimpleNamespace(id=actor), channel_id=channel, message=SimpleNamespace(id=card)
-        )
-        assert await view.interaction_check(interaction) == (
-            (actor, channel, card) == (99, 555, 101)
-        )
-
-
-async def test_discord_rejects_foreign_read_and_tap():
-    approvals = FakeApprovals()
-    connector, _ = await _started_discord(approvals=approvals, render_full=describe_full)
-    await connector.on_message(_dc_message("hello"))
-    parked = await approvals.create(tool_name="mail__send_message", params={"to": "private"})
-    await connector.present_approval(parked.id, "send?")
-    view = connector._channel.sent[-1]["view"]
-    interaction = FakeInteraction()
-    interaction.user = SimpleNamespace(id=7)
-    interaction.channel_id = 555
-    interaction.message = SimpleNamespace(id=101)
-    await view.children[-1].callback(interaction)
-    assert interaction.sent == []
-    await view._finish(interaction, APPROVED)
-    assert not approvals.calls
-
-
 async def test_missing_owner_never_enrolls_first_sender():
     from unittest.mock import AsyncMock
 
     received = AsyncMock()
     tg = TelegramConnector(token="fake", on_inbound=received)
-    dc = DiscordConnector(token="fake", on_inbound=received)
     await tg._on_message(_tg_update("/pause"), None)
-    await dc.on_message(_dc_message("/pause"))
-    assert tg._chat_ref is None and dc._channel is None
+    assert tg._chat_ref is None
     received.assert_not_awaited()
 
 
@@ -1933,8 +1384,6 @@ async def test_plain_private_delivery_has_no_preview_mentions_or_network_retry()
 
     tg, app = await _started_telegram()
     tg._chat_ref = "42"
-    dc, _ = await _started_discord()
-    dc._channel = AsyncMock()
     with use_scope(None, plain_delivery=True):
         await tg.send_to_user("https://example.org")
         sent = app.bot.sent[-1]
@@ -1943,7 +1392,3 @@ async def test_plain_private_delivery_has_no_preview_mentions_or_network_retry()
         with pytest.raises(NetworkError):
             await tg.send_to_user("Do not repeat")
         app.bot.send_message.assert_awaited_once()
-        await dc.send_to_user("https://example.org @everyone")
-        kwargs = dc._channel.send.await_args.kwargs
-        assert kwargs["suppress_embeds"] and kwargs["silent"]
-        assert not kwargs["allowed_mentions"].everyone

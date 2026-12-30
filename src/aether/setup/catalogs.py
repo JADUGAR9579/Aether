@@ -33,7 +33,12 @@ _FALLBACK_APPS = [
     ("github", "GitHub"),
     ("linkedin", "LinkedIn"),
 ]
-_FALLBACK_CHANNELS = [("telegram", "telegram"), ("discord", "discord")]
+_FALLBACK_CHANNELS = [("telegram", "Telegram"), ("whatsapp", "WhatsApp")]
+
+WHATSAPP_MODES = [
+    ("dedicated", "Separate number for Aether (verify from your other number)"),
+    ("personal", "Personal account (use Message yourself)"),
+]
 
 REGIONS = ["oregon", "ohio", "virginia", "frankfurt", "singapore"]
 SETUP_TARGETS = [
@@ -164,7 +169,9 @@ def chat_channels() -> list[Choice]:
         from aether.apps_catalog import CATALOG
 
         found = [
-            Choice(recipe.key, recipe.name) for recipe in CATALOG if recipe.kind == "messaging"
+            Choice(recipe.key, recipe.name[:1].upper() + recipe.name[1:])
+            for recipe in CATALOG
+            if recipe.kind == "messaging"
         ]
         if found:
             return found

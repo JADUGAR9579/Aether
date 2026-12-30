@@ -77,9 +77,10 @@ from .memory.inbound import DbInboundStates
 from .memory.indexes import MemoryIndex
 from .memory.lexical import LexicalIndex
 from .memory.pipeline import QueryPipeline, retrieval_config_from
+from .memory.retrieve import listwise_reranker
 from .memory.salience import LLMJudge, Salience
 from .memory.seal_migrate import seal_for_cutover
-from .memory.storage import StorageGuardError, enforce_schema
+from .memory.storage import MemoryAccess, StorageGuardError, enforce_schema
 from .memory.summaries import LLMSummarizer, Summaries, SummaryJob
 from .memory.vectors import VectorMemory
 from .memory.views import Views
@@ -198,6 +199,7 @@ def create_app(
                 raise StartupError(str(exc)) from exc
 
         applied = await run_migrations(pool, before=_seal_before_migration)
+        await MemoryAccess(pool, cipher).initialize_install(applied, config.continuity_ceiling)
         log.info("database ready (migrations applied this boot: %s)", applied or "none")
         # the storage guard: refuse to run on a schema that still stores
         # user-derived content in plain columns. Warns during the migration
@@ -566,15 +568,10 @@ def create_app(
             enrichment=config.memory.enrichment,
         )
         app.state.commitments = commitments
-        # the summaries store and its generator. Generation is a model call,
-        # so it rides memory.summaries and is off by default; the store
-        # itself is always present so an existing summary is readable.
+        # The job reads the live switch on each pass, including after an
+        # initially disabled installation enables summaries without restarting.
         summaries = Summaries(pool, cipher)
-        summarizer = (
-            LLMSummarizer(judge_provider)
-            if judge_provider is not None and config.memory.summaries
-            else None
-        )
+        summarizer = LLMSummarizer(judge_provider) if judge_provider is not None else None
         app.state.summaries = summaries
         # the structured views (attention, commitments, entity timeline), the
         # per-chat focus object, the live-state conclusions cache and the
@@ -612,6 +609,7 @@ def create_app(
             vectors=vectors,
             summaries=summaries,
             cfg=retrieval_config_from(config.memory),
+            reranker=listwise_reranker(judge_provider) if judge_provider is not None else None,
             timezone=config.memory.default_timezone,
         )
         app.state.query_pipeline = query_pipeline
@@ -696,7 +694,7 @@ def create_app(
         app.state.workspace = workspace
 
         # --- chat + the agent ------------------------------------------------
-        chat_history = ChatHistory(pool, cipher)
+        chat_history = ChatHistory(pool, cipher, embedder=embedder)
         capture_box = CaptureRequestBox()
         app.state.chat_history = chat_history
         app.state.capture_box = capture_box
@@ -809,6 +807,8 @@ def create_app(
 
         app.state.whatsapp = WhatsAppConnector(config, pool, cipher)
         native = register_native_tools(
+            mail_account=provider_runtime.mail_account,
+            attachment_processor=app.state.attachments,
             whatsapp=app.state.whatsapp,
             registry=tools,
             schedule_lead_seconds=config.tools.schedule_lead_seconds,
@@ -825,6 +825,7 @@ def create_app(
             config_manager=config_manager,
             workspace=workspace,
             vectors=vectors,
+            relevance_vector_floor=config.memory.relevance_vector_floor,
             pipeline=query_pipeline,
             transcript=chat_history,
             timezone=config.memory.default_timezone,
@@ -849,7 +850,7 @@ def create_app(
             if config.tools.manifest_audit == "warn":
                 log.warning("tool manifest audit: %s", detail)
 
-        # the background worker — off by default and self-gating on
+        # the background worker — on by default and self-gating on
         # proactive.enabled every cycle, so it always spins and /resume
         # never needs a restart. Its own pause (the anomaly monitor, a
         # /pause) persists through the config store, and its notifications

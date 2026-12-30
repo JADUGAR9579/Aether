@@ -17,8 +17,8 @@ from aether.scope import RecallScope, use_scope
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.parametrize("channel", ["telegram", "discord"])
-async def test_stored_upload_gate_after_restart(db, channel):
+async def test_stored_upload_gate_after_restart(db):
+    channel = "telegram"
     world = await _world(db)
     events = world.events
     events._indexer = None

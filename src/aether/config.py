@@ -12,6 +12,8 @@ import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .memory.access import Continuity
+
 
 class Settings(BaseSettings):
     """Secrets, loaded from the environment (and an optional .env file).
@@ -68,7 +70,6 @@ class Settings(BaseSettings):
 
     # Messaging connectors
     telegram_bot_token: str = ""
-    discord_bot_token: str = ""
 
     public_url: str = Field(default="", validation_alias="AETHER_PUBLIC_URL")
 
@@ -316,9 +317,8 @@ class MemoryConfig(BaseModel):
     query_pipeline: bool = True
     # -- retrieval ranking (plan.md section 5) -- the eval tunes these --
     # an optional listwise rerank: one small-model call only when the
-    # candidate pool is broad and the score margin is low. Off until the
-    # evaluation shows it beats the fused order it would replace.
-    query_rerank: bool = False
+    # matches are close or a paraphrase needs validation.
+    query_rerank: bool = True
     rerank_margin: float = 0.15
     rrf_k: int = 60
     retrieve_pool: int = 30
@@ -330,21 +330,18 @@ class MemoryConfig(BaseModel):
     w_salience: float = 0.15
     half_life_mail_days: float = 3.0
     half_life_doc_days: float = 30.0
-    # the relevance gate: a hit must reach this share of the pool's best
-    # fused score and carry an entity or query-term match, or the turn
-    # abstains with NO_RELEVANT_MEMORY
+    # Relative confidence *after* independent subject and source checks.
     relevance_floor: float = 0.45
-    # a vector-only paraphrase passes the gate at or above this cosine
-    relevance_vector_floor: float = 0.5
+    # Minimum cosine for a paraphrase with no lexical overlap.
+    relevance_vector_floor: float = 0.7
     pack_token_budget: int = 2_500
     max_chunks_per_event: int = 3
     max_packed_lines: int = 8
     # the always-on facts block: standing rules and query-relevant claims,
     # capped in characters because facts are curated and few
     core_facts_chars: int = 1_500
-    # model-written thread/daily/weekly summaries. Off by default: it is a
-    # new per-window model cost, like enrichment.
-    summaries: bool = False
+    # One eligible summary per pass, bounded by the daily attempt budget.
+    summaries: bool = True
     # a thread summary refreshes once this many new messages have landed
     summary_thread_messages: int = 10
     # memory_search stays a model tool; each turn may call it this many times
@@ -420,7 +417,6 @@ class WhatsAppConfig(BaseModel, extra="forbid", validate_assignment=True):
 
 class MessagingConfig(BaseModel):
     telegram: PlatformToggle = Field(default_factory=PlatformToggle)
-    discord: PlatformToggle = Field(default_factory=PlatformToggle)
     whatsapp: WhatsAppConfig = Field(default_factory=WhatsAppConfig)
 
 
@@ -469,7 +465,6 @@ class ContactsConfig(BaseModel):
     # a None mode means the app follows the section default
     gmail: AppContacts = Field(default_factory=AppContacts)
     telegram: AppContacts = Field(default_factory=AppContacts)
-    discord: AppContacts = Field(default_factory=AppContacts)
     whatsapp: AppContacts = Field(default_factory=AppContacts)
 
 
@@ -499,7 +494,7 @@ class WorkspaceConfig(BaseModel):
 
 
 class ProactiveConfig(BaseModel):
-    """The background worker — off by default, every cap a hard stop.
+    """The background worker — on by default, every cap a hard stop.
     The worker reads this section live on every cycle, so a change made
     in chat or the panel applies from the next cycle without a restart.
 
@@ -509,7 +504,7 @@ class ProactiveConfig(BaseModel):
     worker's own initiative.
     """
 
-    enabled: bool = False
+    enabled: bool = True
     # how often the worker looks around; a cycle that finds nothing
     # costs nothing but the look
     interval_minutes: float = 30.0
@@ -521,7 +516,7 @@ class ProactiveConfig(BaseModel):
     notify_daily_cap: int = 5
     # which skills the worker may run; names not in the registry are ignored
     skills: list[str] = Field(
-        default_factory=lambda: ["followups", "research", "media", "preparation"]
+        default_factory=lambda: ["followups", "research", "media", "preparation", "draft_review"]
     )
     # -- the proactive path (plan.md section 6) --
     # due commitment reminders (24h/2h/15m scaled by urgency, then one
@@ -639,9 +634,8 @@ class ProvidersConfig(BaseModel):
 
 
 class AppConfig(BaseModel):
-    # The deployment ceiling never constitutes owner consent. Reject higher
-    # levels until their collection and revocation paths are shipped.
-    continuity_ceiling: Literal["off"] = "off"
+    # Initial choice for new databases; only an upper bound on existing choices.
+    continuity_ceiling: Continuity = "delegation"
     llm: LLMConfig = Field(default_factory=LLMConfig)
     db: DatabaseConfig = Field(default_factory=DatabaseConfig)
     agent: AgentConfig = Field(default_factory=AgentConfig)

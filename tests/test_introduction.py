@@ -103,12 +103,15 @@ async def test_task_first_then_natural_resume_pause_and_decline(db):
         result("chat"),
         plan(),
         plan(),
+        Turn(text='{"choice":1,"local":true}'),  # Revise the delivered draft.
         plan(resume),
         result("pause", reply="Of course. Good luck with the train."),
         plan(),
+        Turn(text='{"choice":0,"local":false}'),  # New note, not the earlier letter.
         plan(resume),
         result("stop", reply="I won't ask again."),
         plan(),
+        Turn(text='{"choice":0,"local":false}'),  # New greeting.
     )
     first = await send(1, "Help me draft a letter")
     assert first[0] == "Task handled." and len(first) == 2 and "/setup" in first[1]
@@ -118,7 +121,8 @@ async def test_task_first_then_natural_resume_pause_and_decline(db):
         "Of course. Good luck with the train."
     ]
     assert await send(5, "Summarize this note") == ["Task handled."]
-    await send(6, resume)
+    assert "Summarize this note" in kit.loop._planner.calls[-1][1][0].text
+    assert "call you" in (await send(6, resume))[0]
     await send(7, "I'm not interested in personalizing anything")
     assert not await ws.needs_bootstrap()
     assert not await ws.profile()
@@ -144,12 +148,16 @@ async def test_confirmed_defaults_win_and_multiple_answers_are_atomic(db):
 
 
 async def test_task_interrupts_and_no_reprompt(db):
-    ws, kit, send = await chat(db, result("chat"), plan(), plan())
+    ws, kit, send = await chat(
+        db, result("chat"), plan(), plan(), Turn(text='{"choice":1,"local":true}')
+    )
     await send(1, "/setup")
     assert await send(2, "Schedule time with Alex") == ["Task handled."]
     assert await send(3, "Thanks") == ["Task handled."]
     assert not await ws.profile()
-    assert len(kit.loop._planner.calls) == 3
+    assert len(kit.loop._planner.calls) == 4
+    assert "Task handled." in kit.loop._planner.calls[-1][1][0].text
+    assert "/setup" not in kit.loop._planner.calls[-1][1][0].text
 
 
 async def test_unsafe_unrelated_and_invalid_replies_never_become_defaults(db):

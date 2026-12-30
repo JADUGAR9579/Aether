@@ -8,6 +8,55 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Upgrade notes
 
+- Telegram and WhatsApp are now the only chat apps. Remove Discord from saved
+  setup answers and local messaging and contacts settings. Revoke the old bot
+  token and remove `DISCORD_BOT_TOKEN` from the deployment. To switch to WhatsApp
+  on an existing instance, open Apps & Permissions and choose Connect. No data
+  migration is required.
+
+- Restart Aether to apply migration `047_discussion_topics`. It adds encrypted
+  per-chat topics and source links. With history allowed, eligible earlier
+  exchanges are indexed incrementally. No new provider, switch or key is
+  needed. Existing privacy choices still apply. Work saved from a reviewed
+  excerpt is independent: forget it separately from the chat.
+
+- Restart to enable discussion recall. With history allowed, the configured
+  reasoning model can receive bounded excerpts from older delivered exchanges
+  in the same chat. New annotations share their source's encryption and
+  deletion controls. No migration, new key or provider setting is needed.
+
+- Restart to enable WhatsApp file continuity for new conversations. With
+  history allowed, recent encrypted file references and questions can be
+  reused on the same link after reconnecting. No migration is needed. Quota
+  cleanup no longer evicts saved WhatsApp originals. Use **Forget** for owner
+  uploads or **Manage saved history** for imported chats to free space.
+
+- The configured reasoning model can now receive bounded questions and delivered
+  replies from this chat to resolve follow-ups, including recent saved text after
+  WhatsApp reconnects when history is allowed. This can add a model call and
+  an original-file check. No new setting or migration is required.
+- Restart after upgrading. Automatic summaries, reranking close search results
+  and the proactive worker now default to on. Existing explicit settings win.
+  To avoid extra provider calls, mail preparation or notices, set
+  `memory.summaries`, `memory.query_rerank` and `proactive.enabled` to `false`
+  before starting. Review overrides and enabled private chats. Custom skill
+  lists need `draft_review` for reviewed checks. No new migration is required.
+- New databases start ongoing work at `continuity_ceiling`, **Delegation**
+  by default. Set a lower level or `"off"` before first startup if preferred.
+  Upgrades do not raise existing choices. Review them in **Memory & Context**.
+  Lowering the ceiling withdraws higher permissions; raising it again does not
+  restore them. Draft checks and handoffs still require separate approval.
+- Search may ask the scoring model to check even a single uncertain match.
+  Set `memory.query_rerank` to `false` to skip this review. The default
+  `memory.relevance_vector_floor` for paraphrases rises from 0.5 to 0.7.
+
+- Rebuild the WhatsApp bridge and restart Aether for the new quoted file handling.
+
+- With memory on, Aether now saves new WhatsApp owner conversations encrypted
+  by default. Your configured models may process questions and matching excerpts.
+  Review **Memory & Context** before upgrading. No migration is required and
+  earlier conversations are not imported.
+
 - Reinstall and restart Aether to update the WhatsApp bridge for direct owner
   uploads. With memory on, files explicitly shared with Aether on WhatsApp,
   including files quoted in requests, now persist in encrypted PostgreSQL
@@ -25,7 +74,7 @@ Notable changes to Aether are grouped by release. This project follows
   No database migration or new setting is needed.
 
 - Existing installations with unfinished workspace setup get a one-time
-  introduction in the next eligible private Telegram or Discord conversation.
+  introduction in the next eligible private Telegram conversation.
   Finished workspaces stay finished. No migration or new setting is needed.
   Your reasoning model interprets setup replies; direct answers become profile
   defaults immediately. Review or remove them in **Memory & Context**.
@@ -46,7 +95,7 @@ Notable changes to Aether are grouped by release. This project follows
   Review existing open promises in Memory & Context; use **Mark done** to
   stop a reminder without deleting its source, or **Forget** to remove it.
 
-- New ongoing work stays off. Older memory choices do not opt you in.
+- Older memory choices without an ongoing work level remain off.
   Keep the matching encryption keys and use a compatible reader. After a
   restore, reapply later deletions and access restrictions before reconnecting
   services. See [memory recovery](docs/reference/configuration.md#memory-choices-and-recovery).
@@ -95,14 +144,48 @@ Notable changes to Aether are grouped by release. This project follows
 
 ### Added
 
-- File follow-ups in WhatsApp, Telegram and Discord can use saved filenames,
+- Interactive Render deployments now offer a rotating WhatsApp QR code in the
+  terminal. Confirm the account there or skip and link later in the panel.
+  Existing links are detected automatically. Setup installs `segno` with pip
+  to draw the code locally without sending it to another service.
+
+- Conversation memory now keeps source-linked recaps, relationship notes,
+  decisions and corrections beyond the recent window. Local word vectors
+  help find earlier discussions. Aether can read the underlying exchanges
+  and explain which kinds of context contributed to a reply.
+- With handoffs permitted, **Tasks → Ongoing work → Start from a discussion**
+  opens editable excerpts from connected private chats. Only confirmed work
+  can be shared through a separate handoff. With work review active, a later
+  change can appear in the queue without disclosing the new message.
+
+- Owner chats can recover earlier discussions outside the live window. Aether
+  can keep a displayed shortlist, exclusions, decisions, corrections and open
+  questions with the exchange that introduced them.
+
+- Saved objectives, versioned drafts, reviewed methods, temporary handoffs and
+  separately approved draft checks are available through the owner controls.
+  WhatsApp work follows the verified account link; temporary reviews expire
+  on reconnect.
+
+- Search files from allowed WhatsApp chats and explicitly listed Telegram
+  and Gmail contacts by sender, message and contents. Ask about the
+  file with its caption and replies, or request the saved original in your
+  private owner chat. New downloads share the encrypted storage quota and
+  analysis uses configured model providers.
+
+- [WhatsApp conversation search](docs/channels/index.md#whatsapp-owner-chat)
+  recalls saved owner exchanges by topic or date on the same link. Search
+  works with or without embeddings. Delete the encrypted archive separately
+  from imported chats in **Manage saved history**.
+
+- File follow-ups in WhatsApp and Telegram can use saved filenames,
   message references and matching text from the same owner chat after restart,
   even with embeddings off. In personal WhatsApp use `/a` as a file caption or
   reply to the file with `/a` and a question. Existing storage limits apply.
 
 - [Conversation search](docs/quickstart.md#finding-a-past-conversation) finds
-  past messages and replies by topic, date or time in your private Telegram or
-  Discord chat. Monday starts a new week without interrupting follow-ups.
+  past messages and replies by topic, date or time in your private Telegram
+  chat. Monday starts a new week without interrupting follow-ups.
   Ordinary turns use a small rolling window rather than an entire session.
 
 - Reply to a message or file in a private Telegram or WhatsApp chat to ask
@@ -127,15 +210,13 @@ Notable changes to Aether are grouped by release. This project follows
 - An optional per-server `trusted_reads` list of exact tool revisions lets
   verified read-only actions run in owner chat. Changed definitions need review.
 
-- **Home** brings decisions, priorities and background status together without
-  adding web chat. Save ongoing responsibilities to have Aether check permitted
+- In **Tasks**, save ongoing responsibilities to have Aether check permitted
   Google apps and optional approved public searches, compare changing sources
   and deliver a draft or report with excerpts in private chats. Ask there to
   retrieve, revise, delete or use the shared draft. Review and delivery use
   existing authorization controls; feedback alone never sends anything.
 
-- Ask for a morning brief or open **Tasks → Saved priorities**. Review what
-  you owe separately from replies you’re waiting for and mark items done.
+- Ask for a morning brief and review open promises in **Memory & Context**.
   Waiting-reply checks run with background work; see
   [background work](docs/reference/configuration.md#proactive). Direct text
   requests now use an additional reasoning-model call to select relevant
@@ -178,7 +259,7 @@ Notable changes to Aether are grouped by release. This project follows
   use the old value. One-off requests do not replace standing preferences.
 
 - In Memory & Context, choose private text chat before sending a Telegram
-  or Discord message, pause optional context, and preview what forgetting
+  message, pause optional context, and preview what forgetting
   affects. A change stops old retries and clears temporary context. Forgetting
   an event also removes its summaries and blocks reimport of that item.
 
@@ -201,7 +282,74 @@ Notable changes to Aether are grouped by release. This project follows
   The panel distinguishes queued, canceled, expired, refused and unconfirmed
   WhatsApp messages from confirmed delivery.
 
+### Changed
+
+- Local and Render setup can prepare WhatsApp alone or alongside Telegram.
+  Choose a personal account or a separate number, then scan the QR code in
+  Apps & Permissions after startup. No WhatsApp token is needed.
+
+- WhatsApp and Telegram now follow recent subjects before searching
+  other apps. You can correct a detail, switch topics and return to an earlier
+  discussion. Follow-ups can refer to items in a delivered list, keep exclusions
+  and supply the missing reference after a clarification. This does not change
+  saved profile entries or grant permission to act.
+
+- The panel opens on **Live Activity** instead of **Home**. Manage ongoing
+  responsibilities in **Tasks** and mark promises done in **Memory & Context**.
+  The **Saved priorities** card has been removed.
+
 ### Fixed
+
+- A successful alert delivery to WhatsApp now counts even without Telegram.
+- New Telegram attachments can be reopened by source message
+  beyond the recent file window, including multiple files from one message.
+- A weak reference in a new request is less likely to carry over a previous
+  attachment if topic selection times out. An unread saved quote can receive
+  one authorized original check before Aether answers.
+
+- A failed original-file check no longer looks successful in Decision Traces
+  or implies eviction. Local detail checks use the selected owner upload and
+  do not offer a second inspection after an automatic check.
+
+- WhatsApp caption edits keep saved attachments and pending downloads. Edits
+  in other chats no longer erase the owner's live discussion. Requoting a
+  text-only upload can restore its original after space is freed. Forgetting
+  an upload also removes linked reminders and releases unused originals.
+
+- File follow-ups use the meaning of the question rather than fixed phrases.
+  For a closer look or spoken evidence, Aether can check the selected original
+  before answering rather than relying on a summary or an older caption.
+  For these questions Aether can inspect only the selected files, not search
+  other chats or recordings. It is asked not to assume ownership or an
+  occasion just because someone shared a video.
+- Gemini retries a temporary service outage once and accepts extra spaces
+  around action names without changing message text.
+
+- Search checks the subject and requested file, page, date or mail source
+  before ranking. Unrelated urgent events and daily digests no longer qualify
+  just because they are recent. The scoring model can reject every result.
+- Newly indexed owner media keep the filename and original caption instead of
+  treating a question about a quoted file as the file's caption. Vector search
+  uses extracted text, descriptions and transcripts, not raw pixels or sound.
+
+- Media follow-ups can reopen originals for visual, spoken or document details
+  without substituting unrelated app results. Audio checks can use the media
+  sandbox budget. WhatsApp can find and return owner uploads after reconnect.
+- Summary generation can start after being enabled on a running instance.
+  Search reranking now reaches the configured scoring model and survives final
+  selection, with a fallback for unavailable or invalid rankings.
+
+- Short follow-ups about a shared image or video now use its actual file type
+  and available analysis instead of picking an unrelated email about a video
+  interview. If the selected file is missing, Aether can ask for it again.
+
+- WhatsApp replies can read quoted video notes and media up to 20 MiB,
+  reuse recent self-chat references, and distinguish a thumbnail or caption
+  from the complete file when the original is unavailable.
+
+- WhatsApp gives topic words more weight than phrases like “any discussion”
+  when selecting earlier exchanges and distinguishes missing context from
+  evidence that a conversation never happened.
 
 - WhatsApp and Telegram keep the selected file across consecutive follow-ups, including
   short questions about the latest rows in a table. File lookup covers matches
@@ -214,7 +362,7 @@ Notable changes to Aether are grouped by release. This project follows
 - Forgetting a message with a verified exchange link now removes its linked
   reply from the transcript too, so it cannot repeat the forgotten message.
 
-- WhatsApp, Telegram and Discord can use the current conversation to find
+- WhatsApp and Telegram can use the current conversation to find
   related activity across connected apps without naming each app. Aether keeps
   the source of each match and distinguishes previous activity from a live
   check. Keyword and relationship matching work without Gemini embeddings.

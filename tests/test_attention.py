@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from continuity_replay import replay
-from fakes import FakeProvider, FakeSurfaceConnector
+from fakes import FakeProvider, linked_whatsapp
 from test_agent_loop import OneReminderPath
 from test_api_routes import _app, _client
 from test_delegation import PLAN
@@ -51,12 +51,9 @@ async def scene(work, db, monkeypatch):
     surfaces = loop._surfaces
     kit.connector.approval_destination = [1, "1"]
     kit.connector.handoff_session = "test-session"
-    other = FakeSurfaceConnector("discord")
-    other.approval_destination = [1, 1]
-    other.handoff_session = "different"
+    other = linked_whatsapp()
     surfaces.add_connectors([other])
     config = store.config = loop._config
-    config.messaging.discord.owner_id = 1
     config.memory.default_timezone = ZONE.key
     config.agent.quiet_hours = "22:00-08:00"
     config.continuity_ceiling = "delegation"
@@ -437,7 +434,7 @@ async def test_existing_note_path(name):
 async def test_held_reminder_waits_without_generating_or_queuing_a_second_retry(scene, db):
     s = scene
     loop = s.kit.loop
-    s.surfaces.remove_connector("discord")
+    s.surfaces.remove_connector("whatsapp")
     path = OneReminderPath()
     loop.attach_proactive_path(path)
     s.config.agent.quiet_hours = "00:00-00:00"
@@ -523,7 +520,7 @@ async def test_held_duplicate_and_racing_note_requests_land_once_per_destination
         *(loop.note_to_user("Another update", channel="telegram") for _ in range(3))
     )
     assert s.sent.count("Another update") == 1
-    await loop.note_to_user("Another update", channel="discord")
+    await loop.note_to_user("Another update", channel="whatsapp")
     assert s.other.sent == ["Another update"]
 
 
@@ -600,3 +597,48 @@ async def test_withdrawing_delegation_stops_checks_and_notices_until_new_review(
             item = (await s.store.inspect(key=key))["items"][0]
             assert item["status"] == "active" and "continue_checks" not in item["actions"]
     assert not await db.fetchval("SELECT attention_enc FROM memory_access")
+
+
+async def test_reviewed_discussion_is_separate_from_private_worker_input(scene, db):
+    from aether.chat import ChatHistory
+    from aether.scope import use_scope
+
+    scene.app.state.work = scene.store
+    scope = scene.surfaces.endpoint(scene.kit.connector)
+    chat = ChatHistory(db, scene.store.cipher)
+
+    async def add(key, question):
+        with use_scope(scope):
+            await chat.append("telegram", "in", question, exchange=key)
+            await chat.append(
+                "telegram",
+                "out",
+                "hidden assistant words",
+                exchange=key,
+                thread={"subject": "one", "episode": {"decision": question}},
+            )
+            await chat.discussions.task
+
+    await add("one", "Keep a garden journal")
+    async with _client(scene.app) as client:
+        url = "/api/work/topics"
+        assert (await client.get(url)).status_code == 401
+        result = await client.get(url, headers=AUTH)
+        assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+        [topic] = result.json()["choices"]
+        assert topic["text"] == "Keep a garden journal" and topic["plain"] == "Telegram"
+        key = uuid4()
+        edit = start("Garden").model_copy(update={"topic_review": topic["review"]})
+        await add("two", "Add planting dates")
+        with pytest.raises(AccessChanged):
+            await scene.store.change(key, edit)
+        [new] = (await client.get(url, headers=AUTH)).json()["choices"]
+        await scene.store.change(key, edit.model_copy(update={"topic_review": new["review"]}))
+        await scene.enable()
+        await add("three", "unshared private change")
+        output = await scene.service.review()
+        assert "original discussion changed" in str(output) and "unshared" not in str(output)
+        assert "unshared" not in str(await scene.store.inspect())
+        await db.execute("DELETE FROM chat_messages")
+        assert "original discussion changed" not in str(await scene.service.review())
+        assert not (await client.get(url, headers=AUTH)).json()["choices"]

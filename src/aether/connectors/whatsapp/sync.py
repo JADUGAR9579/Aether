@@ -16,7 +16,6 @@ from ...media.store import MediaStoreFull, sniff_media_type
 from ...memory import storage
 from ...memory.enrich import heuristic_floor
 from ...memory.events import IngestResult
-from ...memory.lexical import tokenize
 from ...whatsapp_identity import direct, number, phone
 from ..attachments import MAX_ATTACHMENT_BYTES, scoped_document
 from ..base import Attachment, classify_attachment
@@ -87,6 +86,9 @@ class Exchange:
     background: tuple[str, ...] = ()
     checked: tuple[str, ...] = ()
     file_refs: tuple[str, ...] = ()
+    subject: str = ""
+    clarification: bool = False
+    episode: dict | None = None
 
     def matches(self, ref):
         return bool(ref) and ref in (self.request_id, self.reply_id)
@@ -124,7 +126,19 @@ class Sync:
                 return turn.answer
         return None
 
-    def remember(self, message, reply_id, answer, *, background, checked, file_refs=()):
+    def remember(
+        self,
+        message,
+        reply_id,
+        answer,
+        *,
+        background,
+        checked,
+        file_refs=(),
+        subject="",
+        clarification=False,
+        episode=None,
+    ):
         if self._dialogue_revision != message.memory_revision:
             self.dialogue.clear()
             self._dialogue_revision = message.memory_revision
@@ -133,18 +147,23 @@ class Sync:
                 message.message_id,
                 reply_id,
                 _excerpt(message.text, 1200),
-                _excerpt(answer, 1200),
+                _excerpt(answer, 3200),
                 message.reply_to_id,
                 _excerpt(message.reply_to_text, 1600),
                 message.reply_sender,
                 tuple(sorted(background)),
                 tuple(sorted(checked)),
                 file_refs,
+                subject,
+                clarification,
+                episode,
             )
         )
 
+        return self.dialogue[-1]
+
     def conversation(self, message):
-        """Keep complete exchanges together. A direct reply selects its thread."""
+        """Resolve against the private window before trimming dialogue for display."""
         if self._dialogue_revision != message.memory_revision:
             self.dialogue.clear()
             self._dialogue_revision = message.memory_revision
@@ -160,18 +179,32 @@ class Sync:
                     ref = turn.quote_id
                     if not ref:
                         break
-            return list(reversed(thread))
-        if len(turns) <= 4:
-            return turns
-        # Reserve the newest exchanges for conversational continuity. A named
-        # topic can bring an older exchange back into the limited prompt.
-        terms = set(tokenize(message.text))
+            thread.reverse()
+            # The selected quote supplies the object, not necessarily the intent.
+            # Only the immediately unanswered question can accompany it.
+            if thread and turns[-1].clarification and turns[-1] not in thread:
+                thread.append(turns[-1])
+            return thread
+        return turns
 
-        def overlap(turn):
-            return len(terms.intersection(tokenize(f"{turn.question} {turn.quote} {turn.answer}")))
-
-        older = max(reversed(turns[:-3]), key=overlap)
-        return [older, *turns[-3:]]
+    def with_saved(self, live, saved):
+        """A transient view, never restore delivery IDs or permission to issue commands."""
+        ids = {turn.request_id for turn in live}
+        previous = [
+            Exchange(
+                t.key,
+                "",
+                _excerpt(t.question, 1200),
+                _excerpt(t.answer, 3200),
+                file_refs=t.files,
+                subject=t.subject,
+                clarification=t.clarification,
+                episode=t.episode,
+            )
+            for t in saved
+            if t.key not in ids
+        ]
+        return (previous + live)[-self.dialogue.maxlen :]
 
     def invalidate_history(self):
         self.version += 1
@@ -384,8 +417,20 @@ class Sync:
     def token(self, chat):
         return self.cipher.blind_token("whatsapp.history", chat.model_dump_json()).hex()
 
+    def owner_history_token(self):
+        return self.cipher.blind_token("whatsapp.owner-history", "all").hex()
+
     async def history(self):
         chats = {}
+        count = await storage.whatsapp_owner_history_count(self.pool, self.cipher)
+        if count:
+            key = self.owner_history_token()
+            chats[key] = {
+                "id": key,
+                "owner_history": True,
+                "chat": "Conversations with Aether",
+                "count": count,
+            }
         async for _row, extra in self.rows():
             chat = Conversation.model_validate(extra["conversation"])
             key = self.token(chat)
@@ -401,6 +446,8 @@ class Sync:
         async with self.pool.acquire() as conn, conn.transaction():
             await storage.lock_messages(conn)
             self.invalidate_history()
+            if key == self.owner_history_token():
+                return await storage.delete_whatsapp_owner_history(conn, self.cipher)
             before = 2**63 - 1
             while batch := await storage.whatsapp_rows(conn, before):
                 for row in batch:
@@ -411,10 +458,15 @@ class Sync:
                         await storage.forget_message(conn, self.cipher, row["dedup_mac"])
                         count += 1
                 before = batch[-1]["id"]
-        if count and self.paused:
-            self.paused = False
-            self.wake.set()
+        if count:
+            self.resume_downloads()
         return count
+
+    def resume_downloads(self):
+        if self.paused:
+            self.paused = False
+            self.status = None
+            self.wake.set()
 
     async def receive(self, access, msg):
         self.check(access)
@@ -529,14 +581,20 @@ class Sync:
             row = await storage.whatsapp_message(
                 conn, tag=tag, source=self.cipher.blind_token("source", "whatsapp")
             )
-            if deleted or (row and edited):
-                self.invalidate_history()
             if (
                 row
                 and not deleted
                 and (not edited or msg.edited_at <= self.metadata(row)["extra"]["edited_at"])
             ):
                 return IngestResult(False, "duplicate")
+            if deleted or (row and edited):
+                # Fence in-flight history reads even for another chat. Owner
+                # dialogue contains no mirrored answers and belongs to a
+                # separate conversation; unrelated edits must not clear it.
+                if private:
+                    self.invalidate_history()
+                else:
+                    self.version += 1
             if not control and (live or row and (edited or deleted)):
                 await self.store.context(
                     conn,
@@ -574,6 +632,7 @@ class Sync:
                     "imported": imported,
                     "edited_at": msg.edited_at,
                     "reply_id": msg.reply_id,
+                    "message_id": msg.message_id,
                     "author": msg.author,
                     "untrusted": True,
                 }
@@ -586,7 +645,26 @@ class Sync:
                 if not imported:
                     extra["urgency"] = heuristic_floor(msg.body)
                 pending = False
-                if msg.attachments:
+                # WhatsApp caption edits can omit the attachment. Preserve the
+                # original and its pending download, not the old caption/summary.
+                media_id = row["media_id"] if row else None
+                if row and (media_id or old["extra"].get("attachment")):
+                    prior = self.events._to_event(row).payload
+                    for field in (
+                        "file",
+                        "filename",
+                        "media_type",
+                        "media_id",
+                        "description",
+                        "analysis",
+                    ):
+                        if field in prior:
+                            payload[field] = prior[field]
+                    if not media_id:
+                        pending = True
+                        extra["attachment"] = old["extra"]["attachment"]
+                        extra["wire_chat"] = old["extra"].get("wire_chat", wire_chat)
+                elif msg.attachments:
                     item = msg.attachments[0]
                     pending = (item.size or 0) <= MAX_ATTACHMENT_BYTES
                     payload["file"] = "Waiting" if pending else "Too large"
@@ -596,11 +674,11 @@ class Sync:
                 if not imported and msg.body and self.events._enrichment and self.events._enricher:
                     extra["classify"] = True
                     pending = True
-                await storage.save_message(conn, self.cipher, event_id, payload, meta, pending)
+                await storage.save_message(
+                    conn, self.cipher, event_id, payload, meta, pending, media_id
+                )
                 if chat.chat_type == "direct" and chat.chat not in self.established:
                     await self.store.establish(conn, self.link._lease.link_id, chat.chat)
-                if row:
-                    await storage.release_file(conn, row["media_id"])
                 self.check(access)
         if (
             not control
@@ -939,6 +1017,7 @@ class Sync:
                                 name,
                                 extra["imported"],
                                 lambda: self.check(access, chat),
+                                context=payload.get("text", ""),
                             )
                     if text:
                         payload["description"] = text
@@ -956,7 +1035,7 @@ class Sync:
                 current = await storage.whatsapp_message(conn, event_id=row["id"])
                 if not current or current["meta_enc"] != row["meta_enc"] or not current["pending"]:
                     return
-                media_id = None
+                media_id = row["media_id"]
                 if data:
                     self.check(access, chat)
                     ref = await self.media.put(

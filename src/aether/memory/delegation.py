@@ -47,7 +47,8 @@ def binding(store, home):
         return home
     if store.endpoints:
         return next(
-            (session for scope, session in store.endpoints().values() if scope.key == home), None
+            (session for scope, session in store.endpoints().values() if scope.work_key == home),
+            None,
         )
     return None
 

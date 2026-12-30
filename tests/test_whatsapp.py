@@ -128,9 +128,8 @@ async def test_config_and_shared_contacts(config, cipher):
     ):
         with pytest.raises(ValidationError):
             AppConfig.model_validate({"messaging": {"whatsapp": invalid}})
-    for platform in ("telegram", "discord"):
-        with pytest.raises(ValidationError):
-            AppConfig.model_validate({"messaging": {platform: {"owner_id": "42"}}})
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate({"messaging": {"telegram": {"owner_id": "42"}}})
     manager = ConfigManager(FakeConfigStore(), settings, config)
     for mode, override, allowed in (
         ("off", None, True),

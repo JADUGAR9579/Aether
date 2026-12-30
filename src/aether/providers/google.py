@@ -11,6 +11,7 @@ from email import policy
 from email.errors import MessageError
 from email.message import EmailMessage
 from email.parser import BytesParser
+from functools import partial
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import quote
@@ -94,6 +95,8 @@ class _TextFromHtml(HTMLParser):
 
 
 def _plain_text(payload: dict[str, Any]) -> str:
+    if payload.get("filename"):
+        return ""
     mime = str(payload.get("mimeType", ""))
     body = payload.get("body") or {}
     data = body.get("data")
@@ -135,6 +138,42 @@ def _summary(message: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _file_parts(payload):
+    body = payload.get("body") or {}
+    if payload.get("filename") and (body.get("attachmentId") or body.get("data")):
+        yield payload
+    for part in payload.get("parts") or ():
+        yield from _file_parts(part)
+
+
+async def _mail_files(ctx, message_id, parts):
+    """Only called after the poll consumer checks the sender and memory settings."""
+    from ..connectors.attachments import MAX_ATTACHMENT_BYTES
+    from ..connectors.base import Attachment, classify_attachment
+
+    files = []
+    for part in parts:
+        body = part["body"]
+        if int(body.get("size") or 0) > MAX_ATTACHMENT_BYTES:
+            continue
+        if ref := body.get("attachmentId"):
+            path = f"/gmail/v1/users/me/messages/{quote(message_id, safe='')}/attachments/{quote(ref, safe='')}"
+            body = await ctx.json("GET", path)
+        encoded = body.get("data", "")
+        if not encoded or len(encoded) > 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3):
+            continue
+        try:
+            data = base64.b64decode(
+                encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True
+            )
+        except ValueError:
+            continue
+        if 0 < len(data) <= MAX_ATTACHMENT_BYTES and len(data) == int(body.get("size", len(data))):
+            name, mime = part["filename"], part.get("mimeType", "")
+            files.append(Attachment(classify_attachment(name, mime), name, mime, data))
+    return files
+
+
 async def _get_summary(ctx: Any, message_id: str, *, full: bool = False) -> dict[str, Any]:
     """One message's envelope. `full` also fetches the plain-text body —
     the poll needs it (a message is enriched and chunked from its words),
@@ -147,6 +186,10 @@ async def _get_summary(ctx: Any, message_id: str, *, full: bool = False) -> dict
     summary = _summary(data)
     if full:
         summary["body"] = _plain_text(data.get("payload") or {})
+        if hasattr(ctx, "mail_files") and summary["id"] == message_id:
+            parts = list(_file_parts(data.get("payload") or {}))
+            if parts:
+                ctx.mail_files[message_id] = partial(_mail_files, ctx, message_id, parts)
     return summary
 
 

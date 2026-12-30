@@ -654,13 +654,14 @@ async def _contacts_state(request: Request) -> dict:
             if app.get("status") == "active" and key in type(contacts).model_fields:
                 connected.add(key)
     messaging = request.app.state.config.messaging
-    connected |= {p for p in ("telegram", "discord") if getattr(messaging, p).enabled}
+    if messaging.telegram.enabled:
+        connected.add("telegram")
 
     apps: list[dict] = []
     wa = getattr(request.app.state, "whatsapp", None)
     if wa and wa.summary()["account"]:
         connected.add("whatsapp")
-    for key in ("gmail", "telegram", "discord", "whatsapp"):
+    for key in ("gmail", "telegram", "whatsapp"):
         section = getattr(contacts, key)
         if key not in connected and section.mode is None and not section.allowlist:
             continue
@@ -787,7 +788,7 @@ async def set_contacts_mode(
 def _app_contacts_path(key: str, setting: str) -> str:
     """The manager path for one app's own slice — the key must name an app
     the config model knows, so a stranger in the URL can't mint paths."""
-    if key.lower() not in ("gmail", "telegram", "discord", "whatsapp"):
+    if key.lower() not in ("gmail", "telegram", "whatsapp"):
         raise HTTPException(status_code=404, detail="no app with its own allowlist is named that")
     return f"contacts.{key.lower()}.{setting}"
 
@@ -1102,11 +1103,11 @@ async def apps_feed(request: Request, token: str | None = None) -> dict:
 
     return {
         "connectors": [
-            {"name": name, "enabled": toggle.enabled, "has_token": _has_token(name)}
-            for name, toggle in (
-                ("telegram", config.messaging.telegram),
-                ("discord", config.messaging.discord),
-            )
+            {
+                "name": "telegram",
+                "enabled": config.messaging.telegram.enabled,
+                "has_token": _has_token("telegram"),
+            }
         ],
         "mcp_servers": [
             {
@@ -1356,6 +1357,25 @@ async def _work(request, *, key=None, change=None, **options):
 @router.get("/api/work")
 async def list_work(request: Request, cursor: UUID | None = None):
     return await _work(request, cursor=cursor)
+
+
+@router.get("/api/work/topics")
+async def review_topics(request: Request):
+    from fastapi.responses import JSONResponse
+
+    from ..memory.topic_review import preview
+
+    headers = {"Cache-Control": "no-store"}
+    if not _authorized(request, None):
+        raise HTTPException(401, "Sign in to review discussions.", headers=headers)
+    try:
+        return JSONResponse(await preview(request.app.state.work), headers=headers)
+    except AccessChanged:
+        raise HTTPException(
+            409,
+            "Check your memory permissions and refresh before reviewing discussions.",
+            headers=headers,
+        ) from None
 
 
 @router.get("/api/work/choices")

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from contextlib import ExitStack
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from random import Random
 from time import perf_counter
@@ -260,7 +260,7 @@ class Replay:
         self.media = FakeMediaStore()
         self.commitments = FakeCommitments()
         self.adapter = arm.adapter
-        self.surfaces = [Surface("telegram"), Surface("discord")]
+        self.surfaces = [Surface("telegram"), Surface("whatsapp")]
         self.document = ""
         self.summary = ""
         self.kit = None
@@ -284,7 +284,6 @@ class Replay:
         config.memory.default_timezone = ZONE
         config.memory.query_pipeline = self.arm.pipeline
         config.memory.summaries = self.arm.summaries
-        config.messaging.discord.owner_id = 1
         config.agent.quiet_hours = "22:00-07:00"
         old = self.kit
         self.kit = kit = LoopKit(
@@ -410,6 +409,19 @@ class Replay:
         self.provider.turns.append(Turn(text=step.reply))
 
     async def run_step(self, step, number, warm):
+        # Keep the frozen corpus intact, exercising its second surface as a
+        # separate verified WhatsApp owner link for each private chat.
+        proof = None
+        if step.surface == "discord":
+            from fakes import linked_whatsapp
+
+            step = replace(step, surface="whatsapp")
+            wa = linked_whatsapp()
+            second = self.surfaces[1]
+            proof = second.identity = replace(wa.identity, owner=step.chat, chat=step.chat)
+            second.sync = wa.sync
+            second.approval_destination = proof.destination
+
         self.now += timedelta(minutes=step.advance)
         if step.restart:
             self.boot()
@@ -495,6 +507,7 @@ class Replay:
                         step.text,
                         step.chat,
                         actor_id=step.actor,
+                        whatsapp=proof,
                         message_id=str(number),
                         attachments=files,
                         reply_to_id="m1" if step.quote else "",

@@ -118,8 +118,10 @@
       }
       if ($tokKey) { $envp["AETHER_TOKEN_ENCRYPTION_KEY"] = $tokKey }
       if ($tokKeyId) { $envp["AETHER_TOKEN_ENCRYPTION_KEY_ID"] = $tokKeyId }
-      foreach ($pair in @(@("TELEGRAM_BOT_TOKEN", "TELEGRAM_TOKEN"), @("DISCORD_BOT_TOKEN", "DISCORD_TOKEN"),
-                         @("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID"), @("GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET"),
+      if ((HasList $channels "telegram") -and (G "TELEGRAM_TOKEN")) {
+        $envp["TELEGRAM_BOT_TOKEN"] = G "TELEGRAM_TOKEN"
+      }
+      foreach ($pair in @(@("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_ID"), @("GOOGLE_CLIENT_SECRET", "GOOGLE_CLIENT_SECRET"),
                          @("GOOGLE_PICKER_API_KEY", "GOOGLE_PICKER_KEY"), @("GOOGLE_PICKER_APP_ID", "GOOGLE_PICKER_APP_ID"),
                          @("GITHUB_CLIENT_ID", "GITHUB_CLIENT_ID"), @("GITHUB_CLIENT_SECRET", "GITHUB_CLIENT_SECRET"),
                          @("LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_ID"), @("LINKEDIN_CLIENT_SECRET", "LINKEDIN_CLIENT_SECRET"))) {
@@ -422,7 +424,12 @@
         Out "  - The selected paid plan includes a 1 GB workspace disk."
       }
       Out "Next three things to try:"
-      Out "  1. Save the token in Settings > Access. Send /status in chat."
+      Out "  1. Save the token in Settings > Access."
+      if (HasList $channels "whatsapp") {
+        Out "     To link later, open $url/#/apps and select WhatsApp > Connect."
+        Out "     Scan the QR code from Linked devices, confirm the account and follow the prompts."
+        Out "     Try /a /status in Message yourself or /status to the separate number."
+      }
       Out "  2. Send /apps and connect one direct app."
       Out "  3. Ask a real question and watch the Audit Log and Decision Traces pages."
 

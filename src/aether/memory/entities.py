@@ -1,7 +1,7 @@
 """Cross-platform identity resolution and relationship notes.
 
-The same person shows up as an email address, a Telegram handle, a Discord
-id. Resolution: normalize the handle, try an exact match, then generate
+The same person shows up as an email address, a Telegram handle or a WhatsApp
+number. Resolution: normalize the handle, try an exact match, then generate
 fuzzy candidates (rapidfuzz over handles, display names, email locals,
 phone digits), and let the LLM confirm; link at >= 0.8 confidence,
 otherwise create a new identity. Links, creates, and merges are all
@@ -60,7 +60,7 @@ def normalize_handle(platform: str, handle: str) -> str:
 
     Emails and phone numbers are platform-agnostic (a mail rule matches a
     gmail sender); platform handles embed their platform, so a Telegram
-    @vedant never collides with a Discord @vedant by itself.
+    @vedant never collides with another platform’s @vedant by itself.
     """
     platform = (platform or "").strip().lower()
     h = (handle or "").strip()

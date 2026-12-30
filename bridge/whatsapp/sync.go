@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"sort"
 	"strings"
@@ -47,6 +48,7 @@ type stream struct {
 	file        *transfer
 	upload      *ownerUpload
 	filter      *bridge
+	selfFiles   []selfFile
 }
 
 func (b *bridge) closeStream() {
@@ -155,6 +157,7 @@ func selfCommand(text string) bool {
 // Report only a fixed reason for a missed self-chat command, never its content.
 func (s *stream) enqueue(m *events.Message, origin string) bool {
 	msg := s.filter.normalize(m, origin)
+	s.linkSelfFile(m, origin, msg)
 	if s.filter.selfChat(m.Info) {
 		text, _, file, _, _ := messageParts(m.Message)
 		if selfCommand(text) {
@@ -389,12 +392,20 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 	if !private || decision || origin != "live" || len(flags) != 0 {
 		return msg
 	}
-	if !own {
+	if !own && kind == "self" && ctx.GetParticipant() == "" {
+		// The verified self chat has only one possible participant.
+		msg["reply_author"] = b.account
+	} else if !own {
 		if ctx.GetParticipant() != chat && ctx.GetParticipant() != i.Chat.ToNonAD().String() && ctx.GetParticipant() != b.scope.Owner {
 			return msg
 		}
 		msg["reply_author"] = chat
 	}
+	wrapped := (&events.Message{RawMessage: quoted}).UnwrapRaw()
+	if wrapped.IsEphemeral || wrapped.IsViewOnce || wrapped.IsViewOnceV2 || wrapped.IsViewOnceV2Extension || wrapped.IsEdit {
+		return msg
+	}
+	quoted = wrapped.Message
 	body, inner, media, filename, viewOnce := messageParts(quoted)
 	if viewOnce || inner.GetExpiration() != 0 || len(body) > 32<<10 {
 		return msg
@@ -406,6 +417,47 @@ func (b *bridge) normalize(e *events.Message, origin string) map[string]any {
 		} else {
 			quote["missing_file"] = true
 		}
+		thumb := quoted.GetImageMessage().GetJPEGThumbnail()
+		if len(thumb) == 0 {
+			thumb = quoted.GetVideoMessage().GetJPEGThumbnail()
+		}
+		if len(thumb) == 0 {
+			thumb = quoted.GetPtvMessage().GetJPEGThumbnail()
+		}
+		if len(thumb) > 0 && len(thumb) <= 32<<10 {
+			quote["preview"] = thumb
+		}
+	}
+	if body == "" && media == nil {
+		// Structured quotes are context, never commands.
+		switch {
+		case quoted.GetContactMessage() != nil:
+			a := quoted.GetContactMessage()
+			body = a.GetDisplayName() + "\n" + a.GetVcard()
+		case quoted.GetContactsArrayMessage() != nil:
+			for _, a := range quoted.GetContactsArrayMessage().GetContacts() {
+				body += a.GetDisplayName() + "\n" + a.GetVcard() + "\n"
+				if len(body) > 32<<10 {
+					return msg
+				}
+			}
+		case quoted.GetLocationMessage() != nil:
+			a := quoted.GetLocationMessage()
+			body = fmt.Sprintf("%s %s (%f, %f)", a.GetName(), a.GetAddress(), a.GetDegreesLatitude(), a.GetDegreesLongitude())
+		case quoted.GetPollCreationMessage() != nil:
+			a := quoted.GetPollCreationMessage()
+			body = a.GetName()
+			for _, item := range a.GetOptions() {
+				body += "\n" + item.GetOptionName()
+			}
+		case quoted.GetEventMessage() != nil:
+			a := quoted.GetEventMessage()
+			body = a.GetName() + "\n" + a.GetDescription()
+		}
+		if len(body) > 32<<10 {
+			return msg
+		}
+		quote["text"] = body
 	}
 	msg["quote"] = quote
 	return msg
@@ -420,8 +472,11 @@ func messageParts(m *waE2E.Message) (text string, ctx *waE2E.ContextInfo, file a
 	case m.GetImageMessage() != nil:
 		a := m.GetImageMessage()
 		file, text, ctx, once = a, a.GetCaption(), a.GetContextInfo(), a.GetViewOnce()
-	case m.GetVideoMessage() != nil:
+	case m.GetVideoMessage() != nil || m.GetPtvMessage() != nil:
 		a := m.GetVideoMessage()
+		if a == nil {
+			a = m.GetPtvMessage()
+		}
 		file, text, ctx, once = a, a.GetCaption(), a.GetContextInfo(), a.GetViewOnce()
 	case m.GetAudioMessage() != nil:
 		a := m.GetAudioMessage()
@@ -654,4 +709,68 @@ func (b *bridge) readChat(f frame) error {
 		return b.write(map[string]any{"kind": "idle", "gap": err != nil})
 	}
 	return invalid
+}
+
+// A reply may contain only a thumbnail. Keep a bounded set of live, verified
+// self-chat download references in this stream, never the note or file bytes.
+type selfFile struct {
+	id  string
+	at  time.Time
+	ref map[string]any
+}
+
+func (s *stream) linkSelfFile(e *events.Message, origin string, msg map[string]any) {
+	b := s.filter
+	lid := ""
+	if b.client != nil && b.client.Store != nil {
+		lid = b.client.Store.GetLID().ToNonAD().String()
+	}
+	sender := e.Info.Sender.ToNonAD().String()
+	if origin != "live" || !b.selfChat(e.Info) || e.Info.Sender.IsEmpty() || (sender != b.account && sender != lid) {
+		return
+	}
+	now := time.Now()
+	id := e.Info.ID
+	if p := e.Message.GetProtocolMessage(); p != nil {
+		id = p.GetKey().GetID()
+	}
+	kept := s.selfFiles[:0]
+	for _, f := range s.selfFiles {
+		if now.Sub(f.at) < 30*time.Minute && f.id != id {
+			kept = append(kept, f)
+		}
+	}
+	clear(s.selfFiles[len(kept):])
+	s.selfFiles = kept
+	if q, ok := msg["quote"].(map[string]any); ok && q["missing_file"] == true && msg["chat_type"] == "self" && msg["reply_author"] == b.account {
+		for _, f := range kept {
+			if f.id == msg["reply_id"] {
+				_, ctx, _, _, _ := messageParts(e.Message)
+				_, _, a, _, _ := messageParts((&events.Message{RawMessage: ctx.GetQuotedMessage()}).UnwrapRaw().Message)
+				if a == nil || len(a.GetFileSHA256()) != 0 && fmt.Sprintf("%x", a.GetFileSHA256()) != f.ref["digest"] {
+					return
+				}
+				delete(q, "missing_file")
+				q["file"] = f.ref
+				return
+			}
+		}
+	}
+	_, ctx, file, name, once := messageParts(e.Message)
+	if file == nil || e.SourceWebMsg.GetEphemeralDuration() != 0 || e.SourceWebMsg.GetEphemeralExpirationTimestamp() != 0 || once || e.IsViewOnce || e.IsViewOnceV2 || e.IsViewOnceV2Extension || e.IsEphemeral || ctx.GetExpiration() != 0 || e.IsEdit || e.Info.Edit != "" || id == "" || len(id) > 256 || file.GetFileLength() > maxMedia {
+		return
+	}
+	if e.Info.Sender.Device != 0 && !b.otherLinkedDevice(e.Info.Sender) {
+		return
+	}
+	if !b.matchesDestination(e, origin, e.Info.Chat.ToNonAD().String(), lid) {
+		return
+	}
+	if ref := describe(b.account, b.account, name, file); ref != nil {
+		if len(kept) == liveCapacity {
+			copy(kept, kept[1:])
+			kept = kept[:len(kept)-1]
+		}
+		s.selfFiles = append(kept, selfFile{id, now, ref})
+	}
 }

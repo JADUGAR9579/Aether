@@ -16,7 +16,6 @@ import { personName, platformLabel, plainText } from "../lib/describe.js";
 const APP_HINTS = {
   gmail: "While filtering is on, Aether only reads mail from these people — plus mail you sent them, and mail you sent yourself. Everything else is dropped before Aether ever sees it.",
   telegram: "Messages from anyone else are dropped before Aether ever sees them.",
-  discord: "Messages from anyone else are dropped before Aether ever sees them.",
 };
 
 const appTitle = (key) => platformLabel(key === "gmail" ? "email" : key);

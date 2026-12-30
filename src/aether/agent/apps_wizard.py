@@ -1,8 +1,8 @@
 """The guided /apps walk: connect an app without leaving chat.
 
 Bare /apps is just the status — what's connected and what the gate does
-with it. /apps add <name> is the front door: a chat surface (telegram or
-discord) hands over its recipe — the exact link, the paste ask — then a
+with it. /apps add <name> is the front door: Telegram asks for a
+bot token, WhatsApp points to secure pairing in the panel, a
 direct provider app starts its own sign-in, and anything else gets the
 generic MCP walk's standardized questions.
 
@@ -194,6 +194,9 @@ class AppsWizard:
         provider app. Anything else gets the generic MCP walk offered."""
         recipe = recipe_for(name)
         if recipe is not None:
+            if recipe.key == "whatsapp":
+                self._stage = "dead"
+                return "\n".join(recipe.steps)
             self._recipe = recipe
             return await self._serve_recipe(recipe)
         provider_app = await self._provider_match(name)

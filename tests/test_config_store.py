@@ -338,7 +338,7 @@ async def test_yaml_value_of_a_list_hands_back_the_base_entries() -> None:
 
     assert len(manager.yaml_value("contacts.allowlist")) == 1
 
-    await manager.set(op="add", path="contacts.allowlist", value="discord @dad")
+    await manager.set(op="add", path="contacts.allowlist", value="gmail @dad")
     assert len(manager.yaml_value("contacts.allowlist")) == 1  # yaml's entry, still
 
 
@@ -380,17 +380,17 @@ async def test_allowlist_add_remove_in_plain_tokens() -> None:
     assert await manager.set(op="add", path="contacts.allowlist", value="telegram @friend") == (
         "telegram/@friend is already on the allowlist."
     )
-    await manager.set(op="add", path="contacts.allowlist", value="discord @friend")
+    await manager.set(op="add", path="contacts.allowlist", value="gmail @friend")
 
     # a bare handle naming two platforms refuses and says how to disambiguate
     assert await manager.set(op="remove", path="contacts.allowlist", value="@friend") == (
-        "@friend is on the allowlist more than once (telegram/@friend, discord/@friend) — "
+        "@friend is on the allowlist more than once (telegram/@friend, gmail/@friend) — "
         "name the platform: remove contacts.allowlist <platform> <handle>."
     )
 
     await manager.set(op="remove", path="contacts.allowlist", value="telegram @friend")
-    assert live.contacts.allowlist == [ContactRule(platform="discord", handle="@friend")]
-    await manager.set(op="remove", path="contacts.allowlist", value="discord @friend")
+    assert live.contacts.allowlist == [ContactRule(platform="gmail", handle="@friend")]
+    await manager.set(op="remove", path="contacts.allowlist", value="gmail @friend")
     assert live.contacts.allowlist == []
 
     assert await manager.set(op="remove", path="contacts.allowlist", value="@friend") == (
@@ -421,16 +421,16 @@ async def test_per_app_mode_sets_and_resets_like_any_setting() -> None:
     assert live.contacts.gmail.mode is None
     assert store.rows == {}
 
-    reply = await manager.set(op="set", path="contacts.discord.mode", value="off")
+    reply = await manager.set(op="set", path="contacts.whatsapp.mode", value="off")
     assert reply == (
-        "contacts.discord.mode set to off (config.yaml says none). — applies to the next message I see"
+        "contacts.whatsapp.mode set to off (config.yaml says none). — applies to the next message I see"
     )
-    assert live.contacts.discord.mode == "off"
+    assert live.contacts.whatsapp.mode == "off"
 
     # a mode the vocabulary doesn't know refuses and persists nothing
     reply = await manager.set(op="set", path="contacts.gmail.mode", value="strict")
     assert "contacts.gmail.mode can't be 'strict' — it must be one of" in reply
-    assert store.rows == {"contacts.discord.mode": "off"}
+    assert store.rows == {"contacts.whatsapp.mode": "off"}
 
 
 async def test_per_app_allowlist_add_and_remove_in_plain_tokens() -> None:
@@ -515,7 +515,6 @@ async def test_show_renders_the_app_slices_in_plain_words() -> None:
     assert "  gmail: off (changed from config.yaml)" in section
     assert "  telegram: follows the default (changed from config.yaml)" in section
     assert "    */@priya" in section
-    assert "  discord: follows the default" in section
     assert section.endswith("  whatsapp: follows the default")
     # no raw model ever reaches the words
     assert "AppContacts" not in section and "mode=None" not in section
@@ -677,7 +676,7 @@ async def test_messaging_change_diffs_the_connectors_live(monkeypatch) -> None:
     loop = FakeLoop()
     manager.wire(loop=loop, surfaces=surfaces)
 
-    discord = FakeSurfaceConnector("discord")
+    wa = FakeSurfaceConnector("whatsapp")
     seen: list[dict] = []
 
     def fake_factory(
@@ -696,21 +695,21 @@ async def test_messaging_change_diffs_the_connectors_live(monkeypatch) -> None:
                 "has_callbacks": on_decision is not None and on_inbound is not None,
             }
         )
-        return [discord]
+        return [wa]
 
     monkeypatch.setattr(aether.config_store, "build_messaging_connectors", fake_factory)
 
-    reply = await manager.set(op="set", path="messaging.discord.enabled", value=True)
+    reply = await manager.set(op="set", path="messaging.whatsapp.enabled", value=True)
     assert reply == (
-        "messaging.discord.enabled set to true (config.yaml says false). "
-        "— telegram is stopping; discord is starting up"
+        "messaging.whatsapp.enabled set to true (config.yaml says false). "
+        "— telegram is stopping; whatsapp is starting up"
     )
     # the fresh build sees the merged config and the loop's callbacks
     assert seen == [{"config_is_live": True, "has_callbacks": True}]
     assert telegram.stops == 1
-    assert discord.starts == 1
-    assert [c.name for c in surfaces.connectors] == ["discord"]
-    assert live.messaging.discord.enabled is True
+    assert wa.starts == 1
+    assert [c.name for c in surfaces.connectors] == ["whatsapp"]
+    assert live.messaging.whatsapp.enabled is True
 
 
 async def test_messaging_enabled_without_a_token_is_said_honestly() -> None:
@@ -1004,7 +1003,7 @@ async def test_owner_enrollment_is_panel_only_and_applies_on_restart(monkeypatch
         aether.config_store.restart, "request", lambda: restarts.append(True) or True
     )
     manager, store, config = _manager()
-    path = "messaging.discord.owner_id"
+    path = "messaging.telegram.owner_id"
     for invalid in ("0", "-1", "@friend", "1.2", "01", "", None, True, 1.5):
         assert not (await manager.set_verdict(op="set", path=path, value=invalid, source="panel"))[
             0
@@ -1015,16 +1014,16 @@ async def test_owner_enrollment_is_panel_only_and_applies_on_restart(monkeypatch
         await manager.set_verdict(op="set", path=path, value="987654321012345679", source="panel")
     )[0]
     assert restarts == [True]
-    assert config.messaging.discord.owner_id is None
+    assert config.messaging.telegram.owner_id is None
     reboot, _, live = _manager(store.rows)
     await reboot.bootstrap()
-    assert live.messaging.discord.owner_id == 987654321012345679
+    assert live.messaging.telegram.owner_id == 987654321012345679
     assert not (await reboot.set_verdict(op="reset", path=path))[0]
     local = AppConfig()
-    local.messaging.discord.owner_id = 42
+    local.messaging.telegram.owner_id = 42
     recovered, _, _ = _manager(store.rows, local)
     await recovered.bootstrap()
-    assert local.messaging.discord.owner_id == 42
+    assert local.messaging.telegram.owner_id == 42
     assert (await manager.set_verdict(op="reset", path=path, source="panel"))[0]
     assert not store.rows
 

@@ -599,3 +599,36 @@ def test_negated_delivery_does_not_resolve_or_demand_a_target():
             None,
         )
     assert resolve_reference("Don't email it, send this", _focus())[1]
+
+
+async def test_ranking_only_sees_gated_passages_and_survives_final_selection():
+    from fakes import FakeProvider
+
+    from aether.llm.types import Turn
+    from aether.memory.retrieve import listwise_reranker
+
+    index = MemoryIndex()
+    model = FakeProvider([Turn(text='{"order":[1,0]}'), Turn(text='{"order":[true,0]}')])
+    engine = Retriever(
+        LexicalIndex(),
+        index,
+        Views(index, timezone="UTC"),
+        None,
+        cfg=RetrievalConfig(rerank_enabled=True, rerank_min_candidates=1),
+        reranker=listwise_reranker(model),
+    )
+    pool = [
+        Candidate(
+            event_id=i, source="gmail", kind="mail", occurred_at=NOW, text=text, score=1 - i * 0.01
+        )
+        for i, text in enumerate(["invoice draft", "invoice revised", "unrelated secret"])
+    ]
+    routing = Routing(text="invoice", routes=("open_recall",))
+    expired = await engine._select(pool, routing, rerank_deadline=0)
+    assert [c.event_id for c in expired] == [0, 1] and not model.calls
+    for expected in ([1, 0], [0, 1]):
+        selected = await engine._select(pool, routing)
+        assert [c.event_id for c in selected] == expected
+        assert "unrelated secret" not in model.calls[-1][1][0].text
+        assert not model.calls[-1][2]
+    assert pool[0].score == 1 and pool[1].score == 0.99
